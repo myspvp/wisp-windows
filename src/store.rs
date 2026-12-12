@@ -20,7 +20,19 @@ pub struct Settings {
     pub block_ads: bool,
     pub zoom: u64, // percent
     pub bg_color: String, // new tab page, #rrggbb
+    // The looks of our own bars and pages.
+    pub theme: String,    // one of THEMES
+    pub accent: String,   // one of ACCENTS; empty = the theme's own
+    pub bar_top: bool,
+    pub bar_size: String, // "small", "normal" or "big"
+    pub sharp: bool,
+    pub tab_mb: bool,
 }
+
+/// The new tab page's colour while the user has chosen none: it then follows the theme.
+pub const BG: &str = "#0b0b0b";
+const THEMES: [&str; 4] = ["black", "gray", "night", "light"];
+const ACCENTS: [&str; 6] = ["", "#b79cff", "#6ea8ff", "#5fd97a", "#ff9f5c", "#ff8fd0"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -36,7 +48,13 @@ impl Default for Settings {
             safe_browsing: true,
             block_ads: true,
             zoom: 100,
-            bg_color: "#0b0b0b".into(),
+            bg_color: BG.into(),
+            theme: "black".into(),
+            accent: String::new(),
+            bar_top: false,
+            bar_size: "normal".into(),
+            sharp: false,
+            tab_mb: true,
         }
     }
 }
@@ -47,6 +65,7 @@ impl Settings {
             "engine": self.engine, "sleep_minutes": self.sleep_minutes, "clear_cookies": self.clear_cookies,
             "ask_download": self.ask_download, "block_popups": self.block_popups,
             "block_permissions": self.block_permissions, "animations": self.animations, "startup_sound": self.startup_sound, "safe_browsing": self.safe_browsing, "block_ads": self.block_ads, "zoom": self.zoom, "bg_color": self.bg_color,
+            "theme": self.theme, "accent": self.accent, "bar_top": self.bar_top, "bar_size": self.bar_size, "sharp": self.sharp, "tab_mb": self.tab_mb,
         })
     }
 
@@ -59,6 +78,14 @@ impl Settings {
         if let Some(c) = v["bg_color"].as_str().filter(hex) {
             self.bg_color = c.into();
         }
+        let choice = |key: &str, allowed: &[&str], field: &mut String| {
+            if let Some(c) = v[key].as_str().filter(|c| allowed.contains(c)) {
+                *field = c.into();
+            }
+        };
+        choice("theme", &THEMES, &mut self.theme);
+        choice("accent", &ACCENTS, &mut self.accent);
+        choice("bar_size", &["small", "normal", "big"], &mut self.bar_size);
         let flag = |key: &str, field: &mut bool| *field = v[key].as_bool().unwrap_or(*field);
         flag("clear_cookies", &mut self.clear_cookies);
         flag("ask_download", &mut self.ask_download);
@@ -68,6 +95,9 @@ impl Settings {
         flag("startup_sound", &mut self.startup_sound);
         flag("safe_browsing", &mut self.safe_browsing);
         flag("block_ads", &mut self.block_ads);
+        flag("bar_top", &mut self.bar_top);
+        flag("sharp", &mut self.sharp);
+        flag("tab_mb", &mut self.tab_mb);
         self.sleep_minutes = v["sleep_minutes"].as_u64().unwrap_or(self.sleep_minutes);
         self.zoom = v["zoom"].as_u64().unwrap_or(self.zoom).clamp(30, 300);
     }

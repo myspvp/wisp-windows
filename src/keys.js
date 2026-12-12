@@ -1,7 +1,7 @@
-// Saved passwords on the Mac (Windows has the engine's own). Runs in a world of its own: the page can
-// neither see this script nor call the program. Top page of https sites only.
+// Saved passwords. On the Mac this runs in a world of its own: the page can neither see it nor call the
+// program. On Windows keys_win.js wraps it. Top page of https sites only (and this computer's own).
 (() => {
-  if (location.protocol !== 'https:') return;
+  if (location.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(location.hostname)) return;
   const ask = (message) => webkit.messageHandlers.wispKeys.postMessage(JSON.stringify(message));
   const shown = (e) => !e.disabled && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const boxes = () => [...document.querySelectorAll('input[type=password]')];

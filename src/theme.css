@@ -1,0 +1,12 @@
+  /* The colours of the toolbar page and the new tab page. Sites keep their own. */
+  :root { color-scheme:dark; --bg:#0b0b0b; --bar:#171717; --raise:#262626; --line:#2e2e2e; --text:#f2f2f2; --dim:#8a8a8a;
+          --hover:#202020; --card:#1f1f1f; --knob:#3a3a3a; --side:#000; --private:#1c1826;
+          --green:#5fd97a; --yellow:#ffd166; --red:#ff5c5c; --blue:#6ea8ff; --purple:#b79cff; --accent:var(--text); }
+  :root[data-theme=gray] { --bg:#1c1c1f; --bar:#27272b; --raise:#37373d; --line:#414147; --dim:#9b9ba3;
+          --hover:#303035; --card:#313136; --knob:#4c4c53; --side:#18181a; --private:#2c2838; }
+  :root[data-theme=night] { --bg:#0a0f1e; --bar:#131a2f; --raise:#222c49; --line:#2a3555; --text:#eef1fb; --dim:#8c96b6;
+          --hover:#1b2440; --card:#1b2340; --knob:#37436b; --side:#070b16; --private:#231d3d; }
+  :root[data-theme=light] { color-scheme:light; --bg:#eceef2; --bar:#fbfbfd; --raise:#e2e4eb; --line:#d2d4dd; --text:#17181c; --dim:#666975;
+          --hover:#eceef3; --card:#f0f1f5; --knob:#bfc2cd; --side:#fbfbfd; --private:#ebe4fc;
+          --green:#1d9a3c; --yellow:#a46a00; --red:#d13438; --blue:#1a63d6; --purple:#6b45d8; }
+  html.sharp *, html.sharp *::before, html.sharp *::after { border-radius:3px !important; }

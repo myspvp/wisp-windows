@@ -1,6 +1,8 @@
 #![windows_subsystem = "windows"]
 
 mod adblock;
+#[cfg(windows)]
+mod desktop;
 mod ext;
 mod import;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
@@ -11,6 +13,8 @@ mod scan;
 mod sound;
 mod store;
 mod update;
+#[cfg(windows)]
+mod vault;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
@@ -20,7 +24,7 @@ use std::hash::{BuildHasher, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -35,7 +39,11 @@ use wry::{Rect, WebContext, WebView, WebViewBuilder};
 use platform::Guard;
 use store::{Bookmark, SavedGroup, Settings, Store, host};
 
-const BAR_H: f64 = 100.0; // the bottom bar with its margin, same as BAR in ui.html
+// The tool bar, from the settings and read wherever a view is placed: its height with its margin (same as
+// BAR in ui.html), which side it is on, and whether corners are sharp.
+static BAR_H: AtomicU32 = AtomicU32::new(100);
+static BAR_ON_TOP: AtomicBool = AtomicBool::new(false);
+static SHARP: AtomicBool = AtomicBool::new(false);
 const TOP_H: f64 = 36.0; // our title strip, same as TOP in ui.html
 const WEIGH_EVERY: Duration = Duration::from_secs(3);
 
@@ -56,6 +64,14 @@ enum Msg {
     Page(String),   // posted by a web page; acted on only with the new tab page's key
     Unpacked { id: String, name: String, icon: String, page: Result<String, String> },
     Scanned { sha256: Option<String>, sites: Vec<String> },
+    #[cfg(windows)]
+    Link(String), // asked to open from outside
+    #[cfg(windows)]
+    Command(&'static str), // a Ctrl shortcut
+    #[cfg(windows)]
+    Keys(u32, String, String), // the password script of a tab: the page's address, what it asked
+    #[cfg(windows)]
+    Verified(vault::Check, String, String, String), // the PIN question was answered: for what, site, user name
 }
 
 struct Tab {
@@ -191,8 +207,19 @@ fn new_tab_url(store: &Store, private: bool) -> String {
         })
         .collect();
     let label = if private { concat!("<div class=p>", include_str!("incognito.svg"), "Gizli Mod</div>") } else { "" };
-    let mut extra = format!("<style>html,body{{background:{}}}", store.settings.bg_color);
+    let s = &store.settings;
+    let mut theme = s.theme.as_str();
+    let mut extra = String::from("<style>");
+    // A colour the user chose stays, with the text that can be read on it.
+    if s.bg_color != store::BG {
+        let _ = write!(extra, "html,body{{background:{}}}", s.bg_color);
+        let light = luminance(&s.bg_color) > 128;
+        if light != (theme == "light") {
+            theme = if light { "light" } else { "black" };
+        }
+    }
     if !store.background.is_empty() {
+        theme = "black";
         // Shadow keeps the date readable on a bright picture.
         let _ = write!(extra, "html{{background:url({}) center/cover no-repeat}}body{{background:transparent;text-shadow:0 1px 8px #000}}#date{{color:#e2e2ec}}", store.background);
     }
@@ -200,14 +227,32 @@ fn new_tab_url(store: &Store, private: bool) -> String {
         extra.push_str("*{transition:none!important}");
     }
     extra.push_str("</style>");
-    let html = include_str!("newtab.html").replace("{{KEY}}", page_key()).replace("{{LABEL}}", label).replace("{{TILES}}", &tiles) + &extra;
+    let html = include_str!("newtab.html")
+        .replace("{{THEMES}}", include_str!("theme.css"))
+        .replace("{{THEME}}", theme)
+        .replace("{{SHARP}}", if s.sharp { "sharp" } else { "" })
+        .replace("{{ACCENT}}", &s.accent)
+        .replace("{{KEY}}", page_key()).replace("{{LABEL}}", label).replace("{{TILES}}", &tiles) + &extra;
     format!("data:text/html;charset=utf-8,{}", encode(&html))
 }
 
-/// What the title strip and the bottom bar take from the window: nothing while a video fills the screen.
+/// How light a #rrggbb colour looks, 0 to 255.
+fn luminance(color: &str) -> u32 {
+    let part = |i: usize| u32::from_str_radix(color.get(i..i + 2).unwrap_or("0"), 16).unwrap_or(0);
+    (part(1) * 299 + part(3) * 587 + part(5) * 114) / 1000
+}
+
+/// What our bars take from the top and from the bottom of the window: nothing while a video fills the screen.
 fn edges(window: &Window) -> (f64, f64) {
+    let bar = BAR_H.load(Ordering::Relaxed) as f64;
     // Windows only: the Mac window can be full screen with its bars on.
-    if cfg!(windows) && window.fullscreen().is_some() { (0.0, 0.0) } else { (TOP_H, BAR_H) }
+    if cfg!(windows) && window.fullscreen().is_some() {
+        (0.0, 0.0)
+    } else if BAR_ON_TOP.load(Ordering::Relaxed) {
+        (TOP_H + bar, 0.0)
+    } else {
+        (TOP_H, bar)
+    }
 }
 
 fn content_bounds(window: &Window) -> Rect {
@@ -255,6 +300,12 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
             }
             allow
         });
+    #[cfg(windows)]
+    let builder = if private {
+        builder
+    } else {
+        builder.with_initialization_script_for_main_only(include_str!("keys_win.js").replace("/*KEYS*/", include_str!("keys.js")), true)
+    };
     let mut builder = platform::prepare(
         builder,
         private,
@@ -309,6 +360,16 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
         platform::on_fullscreen(&view, move |on| {
             let _ = full.send_event(Msg::Fullscreen(id, on));
         });
+        let key = e.proxy.clone();
+        platform::shortcuts(&view, move |command| {
+            let _ = key.send_event(Msg::Command(command));
+        });
+        if !private {
+            let ask = e.proxy.clone();
+            platform::on_keys(&view, move |address, body| {
+                let _ = ask.send_event(Msg::Keys(id, address, body));
+            });
+        }
     }
     platform::safe_browsing(&view, e.safe_browsing.get());
     let _ = view.zoom(zoom as f64 / 100.0);
@@ -342,7 +403,8 @@ fn shape(window: &Window, ui: &WebView, drop: Option<[f64; 4]>) {
     let px = |v: f64| (v * scale).round() as i32;
     let (top, bar) = edges(window);
     let drop = drop.filter(|_| top > 0.0); // a video over the whole screen hides an open box too
-    platform::cut(ui, size.width as i32, size.height as i32, px(top), px(bar), drop.map(|r| r.map(px)));
+    let corner = if SHARP.load(Ordering::Relaxed) { 6.0 } else { 28.0 };
+    platform::cut(ui, size.width as i32, size.height as i32, px(top), px(bar), drop.map(|r| r.map(px)), px(corner));
 }
 
 /// The toolbar page covers the whole window and is cut to what it shows; pages sit between strip and bar.
@@ -377,6 +439,10 @@ struct App {
     // When to give the shown page its white default back (it is dark while the page redraws).
     whiten_at: Option<Instant>,
     opening: bool,
+    closed: Vec<String>,   // addresses of closed tabs, for reopening; never written down
+    start: Option<String>, // the link the program was started with
+    #[cfg(windows)]
+    owner: String, // names our saved passwords (desktop::id)
     // Until then a page taking the focus is our own reload, not a click that should close the open panel.
     own_focus: Instant,
     ext_dir: PathBuf,
@@ -516,6 +582,11 @@ impl App {
     fn close(&mut self, id: u32, then: Option<u32>) {
         // The closed page stays on screen until the next one is shown, so there is no gap.
         let closed = self.tabs.iter().position(|t| t.id == id).map(|i| self.tabs.remove(i));
+        if let Some(c) = closed.as_ref().filter(|c| !c.private && !is_new_tab(&c.url)) {
+            self.closed.push(c.url.clone());
+            let extra = self.closed.len().saturating_sub(25);
+            self.closed.drain(..extra);
+        }
         if id == self.active {
             let private = self.private;
             let shown = || self.tabs.iter().filter(move |t| t.private == private);
@@ -545,6 +616,13 @@ impl App {
 
     fn apply_settings(&mut self) {
         let s: &Settings = &self.store.settings;
+        BAR_H.store(match s.bar_size.as_str() {
+            "small" => 88,
+            "big" => 112,
+            _ => 100,
+        }, Ordering::Relaxed);
+        BAR_ON_TOP.store(s.bar_top, Ordering::Relaxed);
+        SHARP.store(s.sharp, Ordering::Relaxed);
         self.engine.guard.block_popups.set(s.block_popups);
         self.engine.guard.block_permissions.set(s.block_permissions);
         self.engine.ask_download.set(s.ask_download);
@@ -622,6 +700,104 @@ impl App {
         json!(items)
     }
 
+    /// The saved sites and names, without the passwords.
+    #[cfg(windows)]
+    fn send_passwords(&self, ui: &WebView) {
+        let _ = ui.evaluate_script(&format!("showPasswords({})", json!(vault::list(&self.owner))));
+    }
+
+    #[cfg(windows)]
+    fn verified(&mut self, ui: &WebView, check: vault::Check, what: &str, site: &str, user: &str) {
+        let hwnd = platform::handle(&self.engine.window);
+        let allowed = check == vault::Check::Yes
+            || (check == vault::Check::Unavailable && platform::confirm(hwnd, "Bu bilgisayarda Windows PIN'i kurulu değil.\n\nŞifre yine de açılsın mı?"));
+        let Some(password) = vault::password(&self.owner, site, user).filter(|_| allowed) else { return };
+        let script = if what == "pw_copy" {
+            format!("passwordCopied({})", vault::copy(hwnd, &password))
+        } else {
+            format!("showPassword({})", json!({ "site": site, "user": user, "password": password, "edit": what == "pw_edit" }))
+        };
+        let _ = ui.evaluate_script(&script);
+    }
+
+    /// What the password script of the page in tab `id` asked.
+    #[cfg(windows)]
+    fn keys(&mut self, id: u32, address: &str, body: &str) {
+        let parse = |t: &str| serde_json::from_str::<serde_json::Value>(t).unwrap_or_default();
+        let message = parse(body);
+        let asked = parse(message["text"].as_str().unwrap_or(""));
+        let Some(view) = self.tabs.iter().find(|t| t.id == id && !t.private).and_then(|t| t.view.as_ref()) else { return };
+        // The site is the one the engine says the message came from, never the page's own words.
+        let (Some(number), Some(site), Some(user)) = (message["wispKeys"].as_u64(), vault::site(address), asked["user"].as_str()) else { return };
+        // A name left empty would match any entry when asking, but only the nameless one when saving.
+        let saved = |any: bool| vault::list(&self.owner).into_iter().find(|(s, u)| *s == site && (u == user || any && user.is_empty()));
+        match asked["k"].as_str() {
+            Some("want") => {
+                let found = saved(true).and_then(|(s, u)| vault::password(&self.owner, &s, &u).map(|p| json!({ "user": u, "password": p }).to_string()));
+                // The page may have moved on meanwhile: only the site that asked gets the answer.
+                if view.url().ok().and_then(|now| vault::site(&now)).as_ref() == Some(&site) {
+                    platform::post(view, &json!({ "id": number, "found": found }).to_string());
+                }
+            }
+            Some("save") => {
+                let Some(password) = asked["password"].as_str().filter(|p| !p.is_empty()) else { return };
+                let known = saved(false);
+                if known.is_some() && vault::password(&self.owner, &site, user).as_deref() == Some(password) {
+                    return;
+                }
+                let what = if known.is_some() { "güncellensin" } else { "kaydedilsin" };
+                let host = site.split_once("://").map_or(site.as_str(), |(_, h)| h);
+                let hwnd = platform::handle(&self.engine.window);
+                if platform::confirm(hwnd, &format!("{host} için şifre {what} mi?\n\n{user}")) && !vault::save(&self.owner, &site, user, password) {
+                    platform::alert(hwnd, "Şifre kaydedilemedi.");
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// What a Ctrl shortcut does (desktop::shortcut names them).
+    #[cfg(windows)]
+    fn command(&mut self, ui: &WebView, name: &str) {
+        // The tabs side by side with the shown one: the strip's own, or its group's.
+        let group = self.current().and_then(|t| t.group);
+        let row: Vec<u32> = self.tabs.iter().filter(|t| t.private == self.private && t.group == group).map(|t| t.id).collect();
+        let at = row.iter().position(|&id| id == self.active).unwrap_or(0);
+        let mut ask_bar = "";
+        match name {
+            "new" => {
+                self.open_tab(None);
+                ask_bar = "new";
+            }
+            "reopen" => {
+                if let Some(url) = self.closed.pop() {
+                    self.open_tab(Some(url));
+                }
+            }
+            "close" => self.close(self.active, None),
+            "private" => self.set_private(!self.private),
+            "next" | "prev" if row.len() > 1 => {
+                let step = if name == "next" { 1 } else { row.len() - 1 };
+                self.switch(row[(at + step) % row.len()]);
+            }
+            "address" | "bookmark" | "history" | "downloads" => ask_bar = name,
+            digit => {
+                // 9 is the last one, as in other browsers.
+                if let Ok(n @ 1..=9) = digit.parse::<usize>()
+                    && let Some(&id) = if n == 9 { row.last() } else { row.get(n - 1) }
+                {
+                    self.switch(id);
+                }
+            }
+        }
+        // A video over the whole screen has no bars to open anything on.
+        if !ask_bar.is_empty() && self.engine.window.fullscreen().is_none() {
+            self.own_focus = Instant::now() + Duration::from_millis(800);
+            let _ = ui.focus();
+            let _ = ui.evaluate_script(&format!("shortcut('{ask_bar}')"));
+        }
+    }
+
     /// What İzler shows. Cookies and permissions come back later, each on its own.
     fn send_traces(&mut self, ui: &WebView) {
         let visits: Vec<_> = self.store.history().iter().rev().map(|v| json!([v.time, v.url, v.title])).collect();
@@ -676,7 +852,8 @@ impl App {
                 if self.store.settings.startup_sound {
                     sound::play();
                 }
-                self.open_tab(None);
+                let first = self.start.take();
+                self.open_tab(first);
             }
             "new" => self.open_tab(None),
             "switch" if self.tabs.iter().any(|t| t.id == id && t.private == self.private) => self.switch(id),
@@ -769,7 +946,11 @@ impl App {
                 self.store.settings.apply(&v["values"]);
                 self.store.save_settings();
                 self.apply_settings();
-                if !v["values"]["bg_color"].is_null() {
+                let has = |k: &str| !v["values"][k].is_null();
+                if has("bar_top") || has("bar_size") || has("sharp") {
+                    layout(&self.engine.window, ui, &self.tabs, self.drop);
+                }
+                if ["bg_color", "theme", "accent", "sharp", "animations"].into_iter().any(has) {
                     self.refresh_new_tab();
                 }
             }
@@ -799,6 +980,40 @@ impl App {
                 }
             }
             "traces" => self.send_traces(ui),
+            #[cfg(windows)]
+            "default_browser" => {
+                if !desktop::register_browser() {
+                    platform::alert(platform::handle(&self.engine.window), "Wisp varsayılan tarayıcı listesine eklenemedi.");
+                }
+            }
+            #[cfg(windows)]
+            "pw_list" => self.send_passwords(ui),
+            // Seeing, copying and changing a password all need the PIN first.
+            #[cfg(windows)]
+            what @ ("pw_show" | "pw_copy" | "pw_edit") => {
+                let (proxy, what, site, user) = (self.engine.proxy.clone(), what.to_string(), text("site"), v["user"].as_str().unwrap_or("").to_string());
+                vault::verify(platform::handle(&self.engine.window), "Kayıtlı şifreyi açmak için doğrula", move |check| {
+                    let _ = proxy.send_event(Msg::Verified(check, what, site, user));
+                });
+            }
+            #[cfg(windows)]
+            "pw_save" => {
+                let raw = |k: &str| v[k].as_str().unwrap_or("");
+                let (site, old, user, password) = (raw("site"), raw("old"), raw("user"), raw("password"));
+                let known = vault::list(&self.owner).iter().any(|(s, u)| s == site && u == old);
+                if known && !password.is_empty() && vault::save(&self.owner, site, user, password) && user != old {
+                    vault::delete(&self.owner, site, old);
+                }
+                self.send_passwords(ui);
+            }
+            #[cfg(windows)]
+            "pw_del" => {
+                let (site, user) = (text("site"), v["user"].as_str().unwrap_or(""));
+                if platform::confirm(platform::handle(&self.engine.window), &format!("{site} için kayıtlı şifre silinsin mi?\n\n{user}")) {
+                    vault::delete(&self.owner, &site, user);
+                }
+                self.send_passwords(ui);
+            }
             // One thing a site left, or all of them: the toolbar page names what goes.
             "forget" => {
                 let list = |k: &str| v[k].as_array().cloned().unwrap_or_default();
@@ -947,6 +1162,15 @@ impl App {
                     self.store.clear_downloads();
                 }
                 platform::clear_browsing_data(ui, &what);
+                if what.contains(&"history") {
+                    self.closed.clear();
+                }
+                #[cfg(windows)]
+                if what.contains(&"passwords") {
+                    for (site, user) in vault::list(&self.owner) {
+                        vault::delete(&self.owner, &site, &user);
+                    }
+                }
                 self.send_traces(ui);
             }
             cmd @ ("back" | "fwd" | "reload") => {
@@ -1007,6 +1231,18 @@ fn main() {
     }
     // On Windows still the old name, so saved records stay.
     let dir = local_data().join(if cfg!(windows) { "WeakBrowser" } else { "Wisp" });
+    // A link for a copy already open goes to it, and this one is done.
+    #[cfg(windows)]
+    let (owner, start) = {
+        let owner = desktop::id(&dir);
+        let start = std::env::args_os().skip(1).filter_map(|a| a.into_string().ok()).find_map(|a| desktop::link(&a));
+        if start.as_deref().is_some_and(|url| desktop::forward(&owner, url)) {
+            return;
+        }
+        (owner, start)
+    };
+    #[cfg(not(windows))]
+    let start = None;
     let store = Store::open(dir.clone());
     let mut ctx = WebContext::new(Some(dir.join("webview")));
 
@@ -1031,7 +1267,7 @@ fn main() {
             // The toolbar may command the program, so it shows its own page only: a link or a file dropped on it,
             // or anything else, must not take its place.
             .with_navigation_handler(move |url| url == "about:blank" || !loaded.replace(true))
-            .with_html(platform::ui_html(include_str!("ui.html").replace("{{INCOGNITO}}", include_str!("incognito.svg"))))
+            .with_html(platform::ui_html(include_str!("ui.html").replace("{{INCOGNITO}}", include_str!("incognito.svg")).replace("{{THEMES}}", include_str!("theme.css"))))
             .with_bounds(Rect {
                 position: LogicalPosition::new(0.0, 0.0).into(),
                 size: LogicalSize::new(size.width, size.height).into(),
@@ -1065,6 +1301,16 @@ fn main() {
         },
     );
     update::start();
+    #[cfg(windows)]
+    {
+        let (link, key) = (proxy.clone(), proxy.clone());
+        desktop::listen(&owner, move |url| {
+            let _ = link.send_event(Msg::Link(url));
+        });
+        platform::shortcuts(&ui, move |command| {
+            let _ = key.send_event(Msg::Command(command));
+        });
+    }
     // Done at start, not at exit, so it cannot be cut off by the process closing.
     if store.settings.clear_cookies {
         platform::clear_browsing_data(&ui, &["cookies"]);
@@ -1072,7 +1318,7 @@ fn main() {
 
     let engine = Engine { window: Rc::new(window), proxy, ctx: Rc::new(RefCell::new(ctx)), guard: Guard::default(), ask_download: Default::default(), safe_browsing: Default::default() };
     // The opening screen is the toolbar page shown over the whole window until the first page is there.
-    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), active: 0, private: false, other: 0, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, opening: true, own_focus: Instant::now(), ext_dir: dir.join("extensions") };
+    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), active: 0, private: false, other: 0, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, opening: true, closed: Vec::new(), start, own_focus: Instant::now(), ext_dir: dir.join("extensions"), #[cfg(windows)] owner };
     app.apply_settings();
     app.restore_groups();
     let mut weigh_at = Instant::now() + WEIGH_EVERY;
@@ -1194,6 +1440,23 @@ fn main() {
                     layout(&app.engine.window, &ui, &app.tabs, app.drop);
                 }
             }
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Link(url)) => {
+                app.set_private(false);
+                app.open_tab(Some(url));
+                app.engine.window.set_minimized(false);
+                app.engine.window.set_focus();
+                changed = true;
+            }
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Command(name)) => {
+                app.command(&ui, name);
+                changed = true;
+            }
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Keys(id, address, body)) => app.keys(id, &address, &body),
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Verified(check, what, site, user)) => app.verified(&ui, check, &what, &site, &user),
             Event::UserEvent(Msg::PageFocused) => {
                 if app.drop.is_some() && Instant::now() >= app.own_focus {
                     let _ = ui.evaluate_script("closeDrop()");
@@ -1257,7 +1520,7 @@ fn main() {
                     shape(&app.engine.window, &ui, app.drop);
                 }
                 // Suggestions and panels answer on their own; redrawing on every keystroke is wasted work.
-                changed = !matches!(v["cmd"].as_str(), Some("suggest" | "downloads" | "drop" | "traces" | "import_list" | "ext_search" | "ext_add" | "ext_list" | "ext_toggle" | "ext_remove"));
+                changed = !matches!(v["cmd"].as_str(), Some("suggest" | "downloads" | "drop" | "traces" | "pw_list" | "pw_show" | "pw_copy" | "pw_edit" | "pw_save" | "pw_del" | "default_browser" | "import_list" | "ext_search" | "ext_add" | "ext_list" | "ext_toggle" | "ext_remove"));
             }
             _ => {}
         }

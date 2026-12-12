@@ -2465,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "wisp"
-version = "0.1.2"
+version = "0.2.0"
 dependencies = [
  "block2",
  "objc2",
@@ -2477,6 +2477,7 @@ dependencies = [
  "webview2-com",
  "windows",
  "windows-core",
+ "windows-future",
  "wry",
 ]
 

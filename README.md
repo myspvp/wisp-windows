@@ -1,6 +1,6 @@
 # Wisp for Windows
 
-A small web browser written in Rust that tries to stay light on memory. Tabs and the address bar sit at the bottom, and every tab shows how much memory it is using. The interface is in Turkish.
+A small web browser written in Rust that tries to stay light on memory. Tabs and the address bar sit at the bottom (or at the top, if you prefer), and every tab shows how much memory it is using. The interface is in Turkish.
 
 There is also a [macOS version](https://github.com/myspvp/wisp-macos), not yet tested on a real Mac.
 
@@ -23,11 +23,19 @@ There is also a [macOS version](https://github.com/myspvp/wisp-macos), not yet t
 - A separate volume level for each tab.
 
 **Everyday use**
+- Can be your default browser: a link clicked in another program opens as a new tab in the open window.
+- Keyboard shortcuts: Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+Tab, Ctrl+1 to 9, Ctrl+L, Ctrl+D, Ctrl+H, Ctrl+J and Ctrl+Shift+N (private mode).
+- A password manager: Wisp asks before saving, fills sign-in forms and lists what is saved. Passwords are kept in Windows Credential Manager, and showing, copying or changing one asks for your Windows PIN or fingerprint (on a computer with neither, it asks you to confirm). Private tabs never save.
 - Bookmarks with folders, history, and a new tab page with your own site shortcuts.
 - Import of bookmarks and history from Brave, Chrome or Edge.
 - Extensions from the Chrome Web Store.
 - DuckDuckGo by default; Google and Bing are options.
-- Zoom, custom new tab background, opening animation and sound (can be turned off).
+- Zoom, opening animation and sound (can be turned off).
+
+**Make it yours**
+- Four themes (black, dark grey, night blue, light) and an accent colour.
+- Toolbar at the bottom or top, in three sizes, with round or sharp corners; memory numbers on tabs can be hidden.
+- Your own colour or picture behind the new tab page.
 
 **Safety and privacy**
 - Ad and tracker blocker (about 87,000 domains from [StevenBlack/hosts](https://github.com/StevenBlack/hosts)).

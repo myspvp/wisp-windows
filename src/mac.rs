@@ -301,7 +301,7 @@ unsafe extern "C-unwind" fn overlay_last(a: NonNull<NSView>, b: NonNull<NSView>,
 }
 
 /// Keeps the toolbar page on top and tells the overlay which parts of it take clicks. In pixels, as on Windows.
-pub fn cut(ui: &WebView, width: i32, height: i32, top: i32, bar: i32, drop: Option<[i32; 4]>) {
+pub fn cut(ui: &WebView, width: i32, height: i32, top: i32, bar: i32, drop: Option<[i32; 4]>, _corner: i32) {
     let scale = ui.ns_window().backingScaleFactor();
     let points = |r: [i32; 4]| r.map(|v| v as f64 / scale);
     let mut parts = vec![points([0, 0, width, top]), points([0, height - bar, width, bar])];

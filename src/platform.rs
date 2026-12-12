@@ -5,10 +5,12 @@ use std::path::Path;
 use std::rc::Rc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
 use serde_json::Value;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
 use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
 use webview2_com::{
+    AcceleratorKeyPressedEventHandler,
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
@@ -329,15 +331,65 @@ pub fn hook(
             &mut token,
         );
     }
-    // WebView2's own password manager and autofill (encrypted in the profile; private tabs never save).
+    // Passwords are ours to keep (vault.rs), so the engine asks no more; what it saved before it still fills.
+    // The rest of autofill stays on, private tabs never saving.
     if !private {
         unsafe {
             if let Ok(s) = core.Settings().and_then(|s| s.cast::<ICoreWebView2Settings4>()) {
-                let _ = s.SetIsPasswordAutosaveEnabled(true);
+                let _ = s.SetIsPasswordAutosaveEnabled(false);
                 let _ = s.SetIsGeneralAutofillEnabled(true);
             }
         }
     }
+}
+
+/// `on_key` hears the Ctrl shortcuts pressed while this view has the keyboard; the page and engine do not.
+pub fn shortcuts(view: &WebView, on_key: impl Fn(&'static str) + 'static) {
+    let handler = AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+        let Some(a) = args else { return Ok(()) };
+        let (mut kind, mut key) = (Default::default(), 0);
+        unsafe {
+            a.KeyEventKind(&mut kind)?;
+            a.VirtualKey(&mut key)?;
+            let held = |k: VIRTUAL_KEY| GetKeyState(k.0 as i32) < 0;
+            // Alt is left out: AltGr, which types characters on a Turkish keyboard, is Ctrl+Alt.
+            if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
+                && held(VK_CONTROL)
+                && !held(VK_MENU)
+                && let Some(command) = crate::desktop::shortcut(key, held(VK_SHIFT))
+            {
+                a.SetHandled(true)?;
+                on_key(command);
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    let _ = unsafe { view.controller().add_AcceleratorKeyPressed(&handler, &mut token) };
+}
+
+/// `ask` gets what the password script of a page posts, with the page's address as the engine knows it.
+pub fn on_keys(view: &WebView, ask: impl Fn(String, String) + 'static) {
+    let handler = WebMessageReceivedEventHandler::create(Box::new(move |_, args| {
+        if let Some(args) = args {
+            let (mut text, mut from) = (PWSTR::null(), PWSTR::null());
+            if unsafe { args.TryGetWebMessageAsString(&mut text) }.is_ok() {
+                let text = take_pwstr(text);
+                if text.starts_with("{\"wispKeys\"") {
+                    unsafe { args.Source(&mut from)? };
+                    ask(take_pwstr(from), text);
+                }
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    let _ = unsafe { view.webview().add_WebMessageReceived(&handler, &mut token) };
+}
+
+/// A message for the page's own scripts.
+pub fn post(view: &WebView, text: &str) {
+    let _ = unsafe { view.webview().PostWebMessageAsString(&HSTRING::from(text)) };
 }
 
 pub fn mute(view: &WebView, muted: bool) {
@@ -348,7 +400,7 @@ pub fn mute(view: &WebView, muted: bool) {
 
 /// Keeps the toolbar webview on top, cut to the title strip, the bottom bar and the open box so the page shows
 /// everywhere else. All in pixels; `drop` is [x, y, width, height].
-pub fn cut(ui: &WebView, width: i32, height: i32, top: i32, bar: i32, drop: Option<[i32; 4]>) {
+pub fn cut(ui: &WebView, width: i32, height: i32, top: i32, bar: i32, drop: Option<[i32; 4]>, corner: i32) {
     let mut hwnd = Default::default();
     if unsafe { ui.controller().ParentWindow(&mut hwnd) }.is_err() {
         return;
@@ -360,7 +412,7 @@ pub fn cut(ui: &WebView, width: i32, height: i32, top: i32, bar: i32, drop: Opti
         CombineRgn(region, region, bottom, 2);
         DeleteObject(bottom);
         if let Some([x, y, w, h]) = drop.filter(|d| d[3] > 0) {
-            let part = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, 28, 28);
+            let part = CreateRoundRectRgn(x, y, x + w + 1, y + h + 1, corner, corner);
             CombineRgn(region, region, part, 2);
             DeleteObject(part);
         }
