@@ -101,8 +101,7 @@
   #url:focus { border-color:var(--focus); }
   #total { padding:0 8px; font-size:12px; color:var(--dim); white-space:nowrap; }
   #total b { color:var(--text); font-weight:600; font-variant-numeric:tabular-nums; }
-  #up span { display:block; transition:transform .25s var(--ease); }
-  body.drawer-open #up span { transform:rotate(180deg); }
+  #up svg { width:16px; height:16px; display:block; margin:auto; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; }
   #strip { position:fixed; left:0; right:0; top:0; height:36px; display:flex; align-items:center; background:var(--bg); }
   #name { padding-left:14px; font-size:12px; color:var(--dim); }
   #tray { display:flex; align-items:center; gap:4px; margin-left:auto; height:100%; }
@@ -363,7 +362,7 @@
     <input id="url" spellcheck="false" placeholder="Ara veya adres yaz">
     <button class="ib" id="star">&#9734;</button>
     <span id="total"></span>
-    <button class="ib" id="up"><span>&#9652;</span></button>
+    <button class="ib" id="up"></button>
   </div>
 </div>
 <script>
@@ -1056,9 +1055,10 @@
   }
   tick();
 
-  const SECTIONS = [['bookmarks', 'Kayıtlar', 'yellow'], ['history', 'İzler', 'red'], ['downloads', 'İndirilenler', 'blue'], ...(WIN ? [['passwords', 'Şifreler', 'green']] : []), ['settings', 'Ayarlar', 'purple']];
+  const SECTIONS = [['bookmarks', 'Kayıtlar', 'yellow'], ['history', 'İzler', 'red'], ['downloads', 'İndirilenler', 'blue'], ...(WIN ? [['passwords', 'Şifreler', 'green'], ['keys', 'Kısayollar', 'blue']] : []), ['settings', 'Ayarlar', 'purple']];
   let section = 'bookmarks';
   const SECTION_ICONS = {
+    keys: '<rect x="3" y="6" width="18" height="12" rx="2.500"/><path d="M7 10h.010M11 10h.010M15 10h.010M17.500 10h.010M8 14h8"/>',
     bookmarks: '<path d="M12 4l2.4 5 5.4.7-4 3.7 1.1 5.400-4.900-2.700-4.900 2.700 1.100-5.400-4-3.700 5.400-.7z"/>',
     history: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
     downloads: '<path d="M12 4v11m-4.500-4.500L12 15l4.500-4.500M5 19.500h14"/>',
@@ -1153,6 +1153,11 @@
       view.append(tools, list);
       send({ cmd: 'pw_list' });
     },
+    keys(view) {
+      const box = el('div', 'cards setlist'); view.append(box);
+      const { group, row } = form(box);
+      shortcutRows(group, row);
+    },
     settings(view) {
       const box = el('div', 'cards setlist'); view.append(box);
       const { group, pick, toggle, row } = form(box);
@@ -1202,7 +1207,6 @@
       aktar.append(el('div', 'note imported'));
       send({ cmd: 'import_list' });
       box.querySelectorAll('.opt > span:first-child').forEach(s => s.prepend(drawing('<svg viewBox="0 0 16 16">' + SET_ICONS[s.textContent] + '</svg>')));
-      if (WIN) shortcutRows(group, row);
       downloadDir(S.settings.download_dir);
     },
   };
@@ -1370,6 +1374,7 @@
     list.replaceChildren(...(rows.length ? rows : [el('div', 'note', 'Kayıt yok')]));
   }
 
+  $('up').innerHTML = '<svg viewBox="0 0 24 24">' + SECTION_ICONS.settings + '</svg>';
   $('up').onclick = () => kind === 'drawer' ? closeDrop() : openDrawer(section);
   // The name and folder fields of a bookmark, for saving a new one and for changing one.
   function markFields(box, start, send_, resized) {
