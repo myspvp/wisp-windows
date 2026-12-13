@@ -4,6 +4,8 @@ use std::io::{Read, Write};
 use std::mem::ManuallyDrop;
 use std::os::windows::io::FromRawHandle;
 use std::path::Path;
+use std::sync::RwLock;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use windows::Win32::Foundation::{ERROR_PIPE_BUSY, ERROR_SUCCESS, HANDLE};
@@ -13,6 +15,8 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, REG_SZ, RegSetKeyValue
 use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify, ShellExecuteW};
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow, SW_SHOWNORMAL};
 use windows::core::{HSTRING, w};
+
+use crate::store::ACTIONS;
 
 /// Names this copy's pipe and saved passwords after its data folder, so a copy run on another folder shares neither.
 pub fn id(dir: &Path) -> String {
@@ -139,20 +143,21 @@ pub fn register_browser() -> bool {
     written
 }
 
+/// The shortcuts in force (store::ACTIONS order), and whether the settings page is waiting to hear a new one.
+pub static KEYS: RwLock<[u32; ACTIONS.len()]> = RwLock::new([0; ACTIONS.len()]);
+pub static RECORDING: AtomicBool = AtomicBool::new(false);
+
 /// The command a key pressed with Ctrl stands for.
-pub fn shortcut(key: u32, shift: bool) -> Option<&'static str> {
-    const TAB: u32 = 9;
-    Some(match (key as u8 as char, shift) {
-        ('T', false) => "new",
-        ('T', true) => "reopen",
-        ('W', false) => "close",
-        ('L', false) => "address",
-        ('N', true) => "private",
-        ('D', false) => "bookmark",
-        ('H', false) => "history",
-        ('J', false) => "downloads",
-        (digit @ '1'..='9', false) if key < 0x60 => ["1", "2", "3", "4", "5", "6", "7", "8", "9"][digit as usize - '1' as usize],
-        _ if key == TAB => if shift { "prev" } else { "next" },
+pub fn shortcut(key: u32, shift: bool, keys: &[u32; ACTIONS.len()]) -> Option<&'static str> {
+    let code = key + if shift { 256 } else { 0 };
+    if let Some(at) = keys.iter().position(|&k| k == code) {
+        return Some(ACTIONS[at].0);
+    }
+    // Always there, as in other browsers: Page Up and Down walk the tabs, a number picks one.
+    Some(match key {
+        33 if !shift => "prev",
+        34 if !shift => "next",
+        0x31..=0x39 if !shift => ["1", "2", "3", "4", "5", "6", "7", "8", "9"][(key - 0x31) as usize],
         _ => return None,
     })
 }
@@ -173,10 +178,16 @@ mod tests {
 
     #[test]
     fn ctrl_keys() {
+        let own = ACTIONS.map(|a| a.1);
+        let shortcut = |key, shift| super::shortcut(key, shift, &own);
         assert_eq!(shortcut('T' as u32, false), Some("new"));
         assert_eq!(shortcut('T' as u32, true), Some("reopen"));
         assert_eq!(shortcut('3' as u32, false), Some("3"));
         assert_eq!(shortcut(9, true), Some("prev"));
+        let mut moved = own;
+        moved[0] = 'E' as u32;
+        assert_eq!(super::shortcut('E' as u32, false, &moved), Some("new"));
+        assert_eq!(super::shortcut('T' as u32, false, &moved), None);
         assert_eq!(shortcut('C' as u32, false), None);
         assert_eq!(shortcut(0x74, false), None); // F5 has the code of 't'
     }

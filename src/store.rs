@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use crate::look;
 
 pub struct Settings {
+    pub keys: [u32; ACTIONS.len()], // the Ctrl shortcut of each of ACTIONS
     pub engine: String,
     pub sleep_minutes: u64, // 0 = never
     pub clear_cookies: bool,
@@ -45,9 +46,16 @@ pub const BG: &str = "#0b0b0b";
 const THEMES: [&str; 5] = ["black", "gray", "night", "light", "custom"];
 const WALLS: [&str; 7] = ["off", "rain", "stars", "snow", "net", "bubbles", "waves"];
 
+/// What a Ctrl shortcut can be given to, with its key out of the box: the key's code, +256 with Shift; 0 is off.
+pub const ACTIONS: [(&str, u32); 10] = [
+    ("new", 84), ("reopen", 340), ("close", 87), ("next", 9), ("prev", 265),
+    ("address", 76), ("private", 334), ("bookmark", 68), ("history", 72), ("downloads", 74),
+];
+
 impl Default for Settings {
     fn default() -> Self {
         Settings {
+            keys: ACTIONS.map(|a| a.1),
             engine: "duckduckgo".into(),
             sleep_minutes: 5,
             clear_cookies: false,
@@ -81,7 +89,9 @@ impl Default for Settings {
 
 impl Settings {
     pub fn to_json(&self) -> Value {
+        let keys: serde_json::Map<String, Value> = ACTIONS.iter().zip(self.keys).map(|((name, _), key)| (name.to_string(), key.into())).collect();
         json!({
+            "keys": keys,
             "engine": self.engine, "sleep_minutes": self.sleep_minutes, "clear_cookies": self.clear_cookies,
             "ask_download": self.ask_download, "block_popups": self.block_popups,
             "block_permissions": self.block_permissions, "animations": self.animations, "startup_sound": self.startup_sound, "sounds": self.sounds, "safe_browsing": self.safe_browsing, "block_ads": self.block_ads, "zoom": self.zoom, "bg_color": self.bg_color,
@@ -168,6 +178,10 @@ impl Settings {
         }
         self.sleep_minutes = v["sleep_minutes"].as_u64().unwrap_or(self.sleep_minutes);
         self.zoom = v["zoom"].as_u64().unwrap_or(self.zoom).clamp(30, 300);
+        // All of them at once: one that is not named goes back to its own key.
+        if let Some(keys) = v["keys"].as_object() {
+            self.keys = ACTIONS.map(|(name, own)| keys.get(name).and_then(Value::as_u64).map_or(own, |k| k as u32));
+        }
     }
 }
 

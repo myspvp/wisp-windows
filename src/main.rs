@@ -80,6 +80,8 @@ enum Msg {
     #[cfg(windows)]
     Command(&'static str), // a Ctrl shortcut
     #[cfg(windows)]
+    Zoomed(u32, u64), // Ctrl and the wheel, in the page of this tab
+    #[cfg(windows)]
     Keys(u32, String, String), // the password script of a tab: the page's address, what it asked
     #[cfg(windows)]
     Download(Pending), // a download is held until the person answers
@@ -418,6 +420,9 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
     } else {
         builder.with_initialization_script_for_main_only(include_str!("keys_win.js").replace("/*KEYS*/", include_str!("keys.js")), true)
     };
+    // Ctrl with the wheel, + and - zoom, as in other browsers.
+    #[cfg(windows)]
+    let builder = builder.with_hotkeys_zoom(true);
     let mut builder = platform::prepare(
         builder,
         private,
@@ -470,6 +475,10 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
     {
         let full = e.proxy.clone();
         let audio = e.proxy.clone();
+        let zoomed = e.proxy.clone();
+        platform::on_zoom(&view, move |percent| {
+            let _ = zoomed.send_event(Msg::Zoomed(id, percent));
+        });
         platform::on_audio(&view, move |on| {
             let _ = audio.send_event(Msg::Audio(id, on));
         });
@@ -825,6 +834,10 @@ impl App {
             _ => 100,
         }, Ordering::Relaxed);
         BAR_ON_TOP.store(s.bar_top, Ordering::Relaxed);
+        #[cfg(windows)]
+        {
+            *desktop::KEYS.write().unwrap() = s.keys;
+        }
         SHARP.store(s.sharp, Ordering::Relaxed);
         self.engine.guard.block_popups.set(s.block_popups);
         self.engine.guard.block_permissions.set(s.block_permissions);
@@ -1302,6 +1315,8 @@ impl App {
                 self.store.set_background(&text("data"));
                 self.refresh_new_tab();
             }
+            #[cfg(windows)]
+            "keys_record" => desktop::RECORDING.store(v["on"].as_bool().unwrap_or(false), Ordering::Relaxed),
             "zoom" => {
                 let step = v["step"].as_i64().unwrap_or(0);
                 let zoom = if step == 0 { 100 } else { self.store.settings.zoom as i64 + step };
@@ -1402,8 +1417,7 @@ impl App {
             }
             "ext_add" => {
                 let (id, name, icon) = (text("id"), text("name"), text("icon"));
-                let question = format!("\"{name}\" eklensin mi?\n\nEklentiler gezdiğin sayfaları okuyup değiştirebilir.");
-                if ext::is_id(&id) && platform::confirm(platform::handle(&self.engine.window), &question) {
+                if ext::is_id(&id) {
                     let (dir, proxy) = (self.ext_dir.clone(), self.engine.proxy.clone());
                     std::thread::spawn(move || {
                         let page = ext::install(&dir, &id);
@@ -1878,6 +1892,18 @@ fn main() {
                 app.panel = Some(make_view(&app.engine, new_id(), &url, false, app.store.settings.zoom, None));
                 changed = true;
             }
+            // Only the shown page's word counts: the others are following it.
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Zoomed(id, percent)) if id == app.active && percent != app.store.settings.zoom => {
+                app.store.settings.apply(&json!({ "zoom": percent }));
+                app.store.save_settings();
+                for t in app.tabs.iter().filter(|t| t.id != id) {
+                    if let Some(v) = &t.view {
+                        let _ = v.zoom(app.store.settings.zoom as f64 / 100.0);
+                    }
+                }
+                changed = true;
+            }
             #[cfg(windows)]
             Event::UserEvent(Msg::Command(name)) => {
                 app.command(&ui, name);
@@ -1970,7 +1996,7 @@ fn main() {
                     shape(&app.engine.window, &ui, app.drop);
                 }
                 // Suggestions and panels answer on their own; redrawing on every keystroke is wasted work.
-                changed = !matches!(v["cmd"].as_str(), Some("suggest" | "downloads" | "drop" | "traces" | "pw_list" | "pw_open" | "pw_export" | "import_passwords" | "pw_show" | "pw_copy" | "pw_edit" | "pw_save" | "pw_del" | "default_browser" | "import_list" | "ext_search" | "ext_add" | "ext_list" | "ext_toggle" | "ext_remove"));
+                changed = !matches!(v["cmd"].as_str(), Some("suggest" | "downloads" | "drop" | "keys_record" | "traces" | "pw_list" | "pw_open" | "pw_export" | "import_passwords" | "pw_show" | "pw_copy" | "pw_edit" | "pw_save" | "pw_del" | "default_browser" | "import_list" | "ext_search" | "ext_add" | "ext_list" | "ext_toggle" | "ext_remove"));
             }
             _ => {}
         }

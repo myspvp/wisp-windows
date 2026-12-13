@@ -136,9 +136,10 @@
   #more.on { background:color-mix(in srgb, var(--purple) 28%, transparent); color:var(--purple); }
   body.panel #bar { display:none; }
   #drop.drawer { left:8px; right:8px; border-radius:14px 14px 0 0; border-bottom:1px solid var(--line); }
-  #drop.under { top:36px; bottom:auto; }
+  #drop.under { top:36px; bottom:auto; z-index:2; } /* over a top bar, right under its button */
   #inner > .tools:only-child { margin:0; padding:4px; }
-  body.top #drop { top:calc(36px + var(--barh)); bottom:auto; }
+  body.top #drop:not(.under) { top:calc(36px + var(--barh)); bottom:auto; }
+  body.top #drop.offer { top:calc(36px + var(--barh)); }
   body.top #drop.side { top:calc(36px + var(--space)); bottom:0; }
   body.top #drop.drawer { border-radius:0 0 14px 14px; border-bottom:none; border-top:1px solid var(--line); }
   .drawer #inner { display:flex; }
@@ -280,6 +281,7 @@
   .tools { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
   #dling { margin-left:14px; font-size:12px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
   .ask { padding:6px 8px 2px; }
+  .xask { margin-bottom:6px; border:1px solid var(--accent); border-radius:12px; animation:rise .25s var(--ease); }
   .ask b { display:block; margin:6px 0 2px; font-size:14px; overflow-wrap:anywhere; }
   .ask .note { padding:0 0 10px; }
   .ask .acts { display:flex; gap:8px; }
@@ -476,6 +478,7 @@
     starEl.style.display = s.saveable ? '' : 'none';
     starEl.className = 'ib' + (s.bm ? ' on' : ''); starEl.innerHTML = s.bm ? '&#9733;' : '&#9734;';
     const pct = $('pct'); if (pct) pct.textContent = '%' + s.settings.zoom;
+    paintKeys();
     showVolume(s.volume);
     if (kind === 'group') paintGroup();
     if (s.ask) offerRestore(); else if (kind === 'ask') closeDrop();
@@ -486,6 +489,7 @@
   // One box next to a bar: the drawer, the suggestion list or the save form. It grows out of its bar,
   // and each size it passes through is told to Rust so the window is cut along with it.
   let kind = null, shown = false, closing = 0;
+  let recording = null; // ends the wait for a new shortcut
   const report = () => {
     if (!shown || dropEl.classList.contains('curtain')) return; // the curtain cuts its own circle
     const under = dropEl.classList.contains('under') || atTop(); // what it hangs from is above it
@@ -515,6 +519,7 @@
   function closeDrop() {
     if (kind === null || kind === 'curtain' || kind === 'restore' && S.restore || kind === 'ask' && S.ask) return; // the curtain lifts by itself, the offers wait for an answer
     kind = null;
+    recording?.();
     document.body.classList.remove('drawer-open');
     if (pwOpen) { pwOpen = null; drawPasswords(); } // no password stays in the hidden box
     dropEl.style[dropEl.classList.contains('side') ? 'width' : 'height'] = '0px';
@@ -527,7 +532,7 @@
     if (kind === 'curtain' || kind === 'ask' && askShown === S.ask.id) return;
     const { id, name, host } = S.ask, width = Math.min(420, innerWidth - 16);
     askShown = id;
-    openDrop('ask', 'pop under', { left: (innerWidth - width) / 2, width }, d => {
+    openDrop('ask', 'pop under offer', { left: (innerWidth - width) / 2, width }, d => {
       const box = el('div', 'ask'), acts = el('div', 'acts');
       const answer = yes => () => { S.ask = null; closeDrop(); send({ cmd: 'download', id, yes }); };
       acts.append(press('act main', 'İndir', answer(true)), press('act', 'Vazgeç', answer(false)));
@@ -540,7 +545,7 @@
     if (!$('splash') && S.ask) return offerDownload();
     if (kind !== null || $('splash') || !S.restore) return;
     const width = Math.min(440, innerWidth - 16);
-    openDrop('restore', 'pop under', { left: (innerWidth - width) / 2, width }, d => {
+    openDrop('restore', 'pop under offer', { left: (innerWidth - width) / 2, width }, d => {
       const line = el('div', 'tools');
       const answer = yes => () => { closeDrop(); S.restore = 0; send({ cmd: 'restore', yes }); };
       line.append(el('span', 'note', 'Son açık sekmeler (' + S.restore + ') geri yüklensin mi?'), press('act main', 'Geri Yükle', answer(true)), press('act', 'Hayır', answer(false)));
@@ -619,14 +624,15 @@
     document.body.classList.remove('drawer-open');
     inner.innerHTML = ''; inner.removeAttribute('style');
   }
+  let adds = null; // the store result whose "add it?" card is open
   function openExtensions() {
     if (kind === 'ext') return closeDrop();
-    openSide('ext'); xError = '';
+    openSide('ext'); xError = ''; adds = null;
     if (!adding.size) { storeQ = ''; store = null; }
     const q = el('input', 'xsearch'); q.placeholder = 'Chrome Mağazasında ara'; q.spellcheck = false; q.value = storeQ;
     q.onkeydown = (e) => {
       if (e.key !== 'Enter') return;
-      storeQ = q.value.trim(); store = null; xError = '';
+      storeQ = q.value.trim(); store = null; xError = ''; adds = null;
       if (storeQ) { store = 'wait'; send({ cmd: 'ext_search', q: storeQ }); }
       paintExtensions();
     };
@@ -646,13 +652,24 @@
       if (store === 'wait') note('Aranıyor…');
       else if (!store.length) note('Sonuç yok');
       else for (const it of store) {
+        if (adds === it.id) {
+          const card = el('div', 'ask xask'), acts = el('div', 'acts');
+          const answer = yes => () => {
+            adds = null;
+            if (yes) { adding.add(it.id); send({ cmd: 'ext_add', id: it.id, name: it.name, icon: it.icon }); }
+            paintExtensions();
+          };
+          acts.append(press('act main', 'Ekle', answer(true)), press('act', 'Vazgeç', answer(false)));
+          card.append(el('span', 'note', 'Eklensin Mi?'), el('b', '', it.name), el('div', 'note', 'Eklentiler gezdiğin sayfaları okuyup değiştirebilir.'), acts);
+          list.append(card);
+          continue;
+        }
         const row = el('div', 'xrow'), text = el('div', 'xtext');
         text.append(el('b', '', it.name), el('span', 'xabout', it.about));
         if (it.votes) text.append(el('span', 'xrate', '★ ' + it.rating.toLocaleString('tr-TR', { maximumFractionDigits: 1 }) + ' · ' + it.votes.toLocaleString('tr-TR') + ' oy'));
         const have = installed.some(x => x.store === it.id), busy = adding.has(it.id);
         const add = press('act main', have ? 'Eklendi' : busy ? 'Ekleniyor…' : "Wisp'e Ekle", () => {
-          adding.add(it.id); xError = ''; paintExtensions();
-          send({ cmd: 'ext_add', id: it.id, name: it.name, icon: it.icon });
+          adds = it.id; xError = ''; paintExtensions();
         });
         add.disabled = have || busy;
         row.title = it.name;
@@ -880,6 +897,56 @@
     markLook(S.settings);
     report();
   };
+
+  // The Ctrl shortcuts in the settings: click one, press the new keys. Backspace turns it off.
+  const KEY_ACTIONS = [['new', 'Yeni Sekme'], ['reopen', 'Kapatılanı Geri Aç'], ['close', 'Sekmeyi Kapat'], ['next', 'Sonraki Sekme'], ['prev', 'Önceki Sekme'],
+    ['address', 'Adres Çubuğu'], ['private', 'Gizli Mod'], ['bookmark', 'Yer İmlerine Ekle'], ['history', 'İzler'], ['downloads', 'İndirilenler']];
+  const KEY_NAMES = { 9: 'Tab', 32: 'Boşluk', 33: 'Page Up', 34: 'Page Down', 35: 'End', 36: 'Home', 37: '←', 38: '↑', 39: '→', 40: '↓', 45: 'Insert', 186: ';', 187: '+', 188: ',', 189: '-', 190: '.' };
+  function keyName(code) {
+    if (!code) return 'Kapalı';
+    const k = code & 255;
+    return 'Ctrl + ' + (code > 255 ? 'Shift + ' : '') + (KEY_NAMES[k] || (k >= 112 && k <= 123 ? 'F' + (k - 111) : k >= 48 && k <= 90 ? String.fromCharCode(k) : 'Tuş ' + k));
+  }
+  function paintKeys() {
+    if (!recording) inner.querySelectorAll('.keyset').forEach(b => { b.textContent = keyName(S.settings.keys[b.dataset.action]); });
+  }
+  const setKeys = keys => send({ cmd: 'settings', values: { keys } });
+  function record(button, action) {
+    recording?.();
+    const heard = e => {
+      e.preventDefault(); e.stopPropagation();
+      if (e.key === 'Escape') return recording();
+      const off = e.key === 'Backspace' || e.key === 'Delete';
+      // With Ctrl, without Alt (AltGr types characters). Select all, copy, paste, cut and undo stay as they are.
+      if (!off && (!e.ctrlKey || e.altKey || [16, 17, 18].includes(e.keyCode) || !e.shiftKey && [65, 67, 86, 88, 89, 90].includes(e.keyCode))) return;
+      const code = off ? 0 : e.keyCode + (e.shiftKey ? 256 : 0), keys = { ...S.settings.keys };
+      if (code) for (const name in keys) if (keys[name] === code) keys[name] = 0; // one key, one job
+      keys[action] = code;
+      S.settings.keys = keys; recording(); setKeys(keys);
+    };
+    recording = () => {
+      recording = null;
+      removeEventListener('keydown', heard, true); button.onblur = null;
+      send({ cmd: 'keys_record', on: false });
+      paintKeys();
+    };
+    send({ cmd: 'keys_record', on: true });
+    button.textContent = 'Tuşlara Bas…';
+    addEventListener('keydown', heard, true);
+    button.onblur = () => recording?.();
+    button.focus();
+  }
+  function shortcutRows(group, row) {
+    const card = group('Kısayollar', 'purple');
+    for (const [action, label] of KEY_ACTIONS) {
+      const b = press('act keyset', keyName(S.settings.keys[action]), () => record(b, action));
+      b.dataset.action = action;
+      row(label, b);
+    }
+    const acts = el('div', 'acts');
+    acts.append(press('act', 'Varsayılana Döndür', () => setKeys({})));
+    card.append(acts);
+  }
 
   // A Ctrl shortcut that needs the bar (the program handles the rest).
   function shortcut(what) {
@@ -1135,6 +1202,7 @@
       aktar.append(el('div', 'note imported'));
       send({ cmd: 'import_list' });
       box.querySelectorAll('.opt > span:first-child').forEach(s => s.prepend(drawing('<svg viewBox="0 0 16 16">' + SET_ICONS[s.textContent] + '</svg>')));
+      if (WIN) shortcutRows(group, row);
       downloadDir(S.settings.download_dir);
     },
   };

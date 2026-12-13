@@ -408,7 +408,8 @@ pub fn shortcuts(view: &WebView, on_key: impl Fn(&'static str) + 'static) {
             if kind == COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN
                 && held(VK_CONTROL)
                 && !held(VK_MENU)
-                && let Some(command) = crate::desktop::shortcut(key, held(VK_SHIFT))
+                && !crate::desktop::RECORDING.load(std::sync::atomic::Ordering::Relaxed)
+                && let Some(command) = crate::desktop::shortcut(key, held(VK_SHIFT), &crate::desktop::KEYS.read().unwrap())
             {
                 a.SetHandled(true)?;
                 on_key(command);
@@ -781,6 +782,19 @@ pub fn pick_folder(owner: isize) -> Option<std::path::PathBuf> {
 }
 
 /// `on` hears when the page starts and stops playing sound.
+pub fn on_zoom(view: &WebView, on: impl Fn(u64) + 'static) {
+    let handler = webview2_com::ZoomFactorChangedEventHandler::create(Box::new(move |sender, _| {
+        if let Some(s) = sender {
+            let mut factor = 1.0;
+            unsafe { s.ZoomFactor(&mut factor)? };
+            on((factor * 100.0).round() as u64);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    let _ = unsafe { view.controller().add_ZoomFactorChanged(&handler, &mut token) };
+}
+
 pub fn on_audio(view: &WebView, on: impl Fn(bool) + 'static) {
     let Ok(core) = view.webview().cast::<ICoreWebView2_8>() else { return };
     let handler = webview2_com::IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
