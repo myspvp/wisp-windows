@@ -74,4 +74,15 @@
     else if (e.data === 'weak-volume?' && percent !== 100) e.source?.postMessage({ weakVolume: percent }, '*');
   });
   if (parent !== window) parent.postMessage('weak-volume?', '*'); // a frame added after the level was set
+
+  // The wheel over a video scrolls the page: players that change the volume with it never hear of it.
+  // A muted loop is a page background, left alone.
+  addEventListener('wheel', (e) => {
+    if (e.ctrlKey) return;
+    const over = [...document.getElementsByTagName('video')].some((v) => {
+      const r = v.getBoundingClientRect();
+      return !(v.muted && v.loop) && e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+    });
+    if (over) e.stopImmediatePropagation();
+  }, { capture: true, passive: true });
 })();
