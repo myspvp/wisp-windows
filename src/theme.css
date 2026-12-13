@@ -6,7 +6,18 @@
           --hover:#303035; --card:#313136; --knob:#4c4c53; --side:#18181a; --private:#2c2838; }
   :root[data-theme=night] { --bg:#0a0f1e; --bar:#131a2f; --raise:#222c49; --line:#2a3555; --text:#eef1fb; --dim:#8c96b6;
           --hover:#1b2440; --card:#1b2340; --knob:#37436b; --side:#070b16; --private:#231d3d; }
+  /* The user's own three colours; the rest is mixed from them. */
+  :root[data-theme=custom] { --bg:var(--cbg); --bar:var(--cbar); --text:var(--ctext); --side:var(--cbg);
+          --raise:color-mix(in srgb, var(--cbar), var(--ctext) 9%); --line:color-mix(in srgb, var(--cbar), var(--ctext) 14%);
+          --hover:color-mix(in srgb, var(--cbar), var(--ctext) 6%); --card:color-mix(in srgb, var(--cbar), var(--ctext) 5%);
+          --knob:color-mix(in srgb, var(--cbar), var(--ctext) 24%); --dim:color-mix(in srgb, var(--ctext), var(--cbar) 42%);
+          --private:color-mix(in srgb, var(--cbar), #b79cff 12%); }
   :root[data-theme=light] { color-scheme:light; --bg:#eceef2; --bar:#fbfbfd; --raise:#e2e4eb; --line:#d2d4dd; --text:#17181c; --dim:#666975;
           --hover:#eceef3; --card:#f0f1f5; --knob:#bfc2cd; --side:#fbfbfd; --private:#ebe4fc;
           --green:#1d9a3c; --yellow:#a46a00; --red:#d13438; --blue:#1a63d6; --purple:#6b45d8; }
+  :root[data-theme=custom].bright { color-scheme:light; --green:#1d9a3c; --yellow:#a46a00; --red:#d13438; --blue:#1a63d6; --purple:#6b45d8; }
+  /* Private mode is black and white whatever the theme and accent are. */
+  :root.private, :root:has(body.private) { color-scheme:dark; --bg:#000; --bar:#0b0b0b; --raise:#1c1c1c; --line:#2a2a2a; --text:#fff; --dim:#8a8a8a;
+          --hover:#161616; --card:#121212; --knob:#3a3a3a; --side:#000; --private:#0b0b0b; --accent:#fff !important; --mark:#fff; --focus:#fff;
+          --green:#fff; --yellow:#fff; --red:#fff; --blue:#fff; --purple:#fff; }
   html.sharp *, html.sharp *::before, html.sharp *::after { border-radius:3px !important; }

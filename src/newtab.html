@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="tr" data-theme="{{THEME}}" class="{{SHARP}}" style="--accent:{{ACCENT}}"><head><meta charset="utf-8"><title></title>
+<html lang="tr" data-theme="{{THEME}}" class="{{CLASS}}" style="{{VARS}}"><head><meta charset="utf-8"><title></title>
 <style>
 {{THEMES}}
   * { margin:0; box-sizing:border-box; }
@@ -8,6 +8,7 @@
   body { min-height:100%; display:flex; flex-direction:column; align-items:center; justify-content:safe center; gap:10px; padding:24px 0 6vh; }
   ::-webkit-scrollbar { width:6px; }
   ::-webkit-scrollbar-thumb { background:var(--line); border-radius:3px; }
+  #rain { position:fixed; inset:0; width:100%; height:100%; z-index:-1; pointer-events:none; opacity:.55; }
   #date { font-size:22px; font-weight:300; color:var(--dim); }
   .p { margin-top:8px; font-size:13px; color:var(--purple); letter-spacing:1px; text-align:center; }
   .p svg { display:block; width:46px; height:46px; margin:0 auto 6px; }
@@ -30,8 +31,9 @@
   #add button { cursor:pointer; }
   #add button:hover { border-color:var(--accent, var(--text)); }
   @media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
-</style></head>
+</style><style id="look">{{CSS}}</style></head>
 <body>
+<canvas id="rain" data-wall="{{WALL}}" data-color="{{COLOUR}}"></canvas>
 <div id="date"></div>{{LABEL}}
 <div id="tiles">{{TILES}}<button id="plus" title="Site Ekle">+</button></div>
 <form id="add" hidden autocomplete="off">
@@ -54,6 +56,112 @@
   document.getElementById('plus').onclick = () => { form.hidden = !form.hidden; if (!form.hidden) label.focus(); };
   form.onsubmit = (e) => { e.preventDefault(); if (address.value.trim()) post({ cmd: 'tile_add', name: label.value, url: address.value }); else address.focus(); };
   form.onkeydown = (e) => { if (e.key === 'Escape') form.hidden = true; };
+  // The moving picture. Frames stop by themselves while the tab is not on screen.
+  const canvas = document.getElementById('rain'), g = canvas.getContext('2d');
+  let colour = canvas.dataset.color, wall = null, frame = 0;
+  const rand = (n) => Math.random() * n;
+  const many = (per, make) => Array.from({ length: Math.round(canvas.width * canvas.height / per) }, make);
+  const dot = (x, y, r) => { g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); };
+  const WALLS = {
+    rain: () => {
+      const size = 16, marks = 'アイウエオカキクケコサシスセソタチツテトナニヌネノ0123456789<>/=+*';
+      const drops = Array.from({ length: Math.ceil(canvas.width / size) }, () => -rand(canvas.height / size));
+      return [60, () => {
+        // What is there fades out, leaving the page's own colour or picture behind it.
+        g.globalCompositeOperation = 'destination-out';
+        g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(0, 0, canvas.width, canvas.height);
+        g.globalCompositeOperation = 'source-over';
+        g.fillStyle = colour; g.font = size + 'px Consolas, monospace';
+        drops.forEach((row, i) => {
+          if (row >= 0) g.fillText(marks[rand(marks.length) | 0], i * size, row * size);
+          drops[i] = row * size > canvas.height && Math.random() > .975 ? 0 : row + 1;
+        });
+      }];
+    },
+    stars: () => {
+      const all = many(6000, () => [rand(canvas.width), rand(canvas.height), .5 + rand(1.6), rand(7), .02 + rand(.06)]);
+      return [50, () => {
+        g.fillStyle = colour;
+        for (const s of all) { s[3] += s[4]; s[0] = (s[0] + s[2] * .08) % canvas.width; g.globalAlpha = .35 + .65 * Math.abs(Math.sin(s[3])); dot(s[0], s[1], s[2]); }
+      }];
+    },
+    snow: () => {
+      const all = many(9000, () => [rand(canvas.width), rand(canvas.height), 1 + rand(2.5), rand(7)]);
+      return [33, () => {
+        g.fillStyle = colour;
+        for (const f of all) {
+          f[3] += .02; f[1] += f[2] * .5; f[0] += Math.sin(f[3]) * .5;
+          if (f[1] > canvas.height) { f[1] = -4; f[0] = rand(canvas.width); }
+          dot(f[0], f[1], f[2]);
+        }
+      }];
+    },
+    net: () => {
+      const all = many(16000, () => [rand(canvas.width), rand(canvas.height), rand(.8) - .4, rand(.8) - .4]);
+      return [33, () => {
+        g.fillStyle = g.strokeStyle = colour; g.lineWidth = 1;
+        all.forEach((p, i) => {
+          p[0] += p[2]; p[1] += p[3];
+          if (p[0] < 0 || p[0] > canvas.width) p[2] *= -1;
+          if (p[1] < 0 || p[1] > canvas.height) p[3] *= -1;
+          dot(p[0], p[1], 1.8);
+          for (let j = i + 1; j < all.length; j++) {
+            const d = Math.hypot(p[0] - all[j][0], p[1] - all[j][1]);
+            if (d < 130) { g.globalAlpha = 1 - d / 130; g.beginPath(); g.moveTo(p[0], p[1]); g.lineTo(all[j][0], all[j][1]); g.stroke(); g.globalAlpha = 1; }
+          }
+        });
+      }];
+    },
+    bubbles: () => {
+      const all = many(22000, () => [rand(canvas.width), rand(canvas.height), 4 + rand(22), rand(7)]);
+      return [33, () => {
+        g.strokeStyle = colour; g.lineWidth = 1.5;
+        for (const b of all) {
+          b[3] += .015; b[1] -= .25 + b[2] * .02; b[0] += Math.sin(b[3]) * .4;
+          if (b[1] < -b[2]) { b[1] = canvas.height + b[2]; b[0] = rand(canvas.width); }
+          g.beginPath(); g.arc(b[0], b[1], b[2], 0, 7); g.stroke();
+        }
+      }];
+    },
+    waves: () => {
+      let t = 0;
+      return [33, () => {
+        t += .02; g.fillStyle = colour;
+        for (let w = 0; w < 3; w++) {
+          g.globalAlpha = .22 + w * .1; g.beginPath(); g.moveTo(0, canvas.height);
+          for (let x = 0; x <= canvas.width + 12; x += 12) g.lineTo(x, canvas.height * (.68 + w * .08) + Math.sin(x / (150 + w * 60) + t * (1 + w * .4)) * 32);
+          g.lineTo(canvas.width, canvas.height); g.fill();
+        }
+      }];
+    },
+  };
+  function draw(name) {
+    cancelAnimationFrame(frame);
+    wall = name || null;
+    canvas.width = innerWidth; canvas.height = innerHeight;
+    document.body.style.background = WALLS[name] ? 'transparent' : ''; // the page's colour is on <html>, the picture between
+    if (!WALLS[name]) return;
+    const [gap, step] = WALLS[name]();
+    let last = 0;
+    const tick = (now) => {
+      frame = requestAnimationFrame(tick);
+      if (now - last < gap) return;
+      last = now;
+      if (name !== 'rain') { g.globalAlpha = 1; g.clearRect(0, 0, canvas.width, canvas.height); }
+      step();
+    };
+    frame = requestAnimationFrame(tick);
+  }
+  addEventListener('resize', () => draw(wall));
+  draw(canvas.dataset.wall);
+  // The program calls this when the looks settings change.
+  window.repaint = (l) => {
+    const root = document.documentElement;
+    root.dataset.theme = l.theme; root.className = l.cls; root.setAttribute('style', l.vars);
+    document.getElementById('look').textContent = l.css;
+    colour = l.colour;
+    if (l.wall !== (wall || '')) draw(l.wall);
+  };
   const n = new Date();
   document.getElementById('date').textContent = n.toLocaleDateString('tr-TR', { day: 'numeric', month: 'long', year: 'numeric', weekday: 'long' });
 </script>

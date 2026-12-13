@@ -7,6 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
+use crate::look;
+
 pub struct Settings {
     pub engine: String,
     pub sleep_minutes: u64, // 0 = never
@@ -16,23 +18,32 @@ pub struct Settings {
     pub block_permissions: bool,
     pub animations: bool,
     pub startup_sound: bool,
+    pub sounds: bool,
     pub safe_browsing: bool,
     pub block_ads: bool,
     pub zoom: u64, // percent
     pub bg_color: String, // new tab page, #rrggbb
+    pub theme_bg: String, // the three colours of the "custom" theme
+    pub theme_bar: String,
+    pub theme_text: String,
+    pub wall: String,       // the moving picture behind the new tab page, one of WALLS
+    pub rain_color: String, // its colour
+    pub themes: Vec<[String; 4]>, // the user's saved themes: name, background, bar, text
     // The looks of our own bars and pages.
     pub theme: String,    // one of THEMES
-    pub accent: String,   // one of ACCENTS; empty = the theme's own
+    pub accent: String,   // #rrggbb; empty = the theme's own
     pub bar_top: bool,
     pub bar_size: String, // "small", "normal" or "big"
     pub sharp: bool,
     pub tab_mb: bool,
+    pub auto_restore: bool, // last time's tabs come back without the question
+    pub download_dir: String, // empty = the engine's own Downloads folder
 }
 
 /// The new tab page's colour while the user has chosen none: it then follows the theme.
 pub const BG: &str = "#0b0b0b";
-const THEMES: [&str; 4] = ["black", "gray", "night", "light"];
-const ACCENTS: [&str; 6] = ["", "#b79cff", "#6ea8ff", "#5fd97a", "#ff9f5c", "#ff8fd0"];
+const THEMES: [&str; 5] = ["black", "gray", "night", "light", "custom"];
+const WALLS: [&str; 7] = ["off", "rain", "stars", "snow", "net", "bubbles", "waves"];
 
 impl Default for Settings {
     fn default() -> Self {
@@ -45,16 +56,25 @@ impl Default for Settings {
             block_permissions: false,
             animations: true,
             startup_sound: true,
+            sounds: true,
             safe_browsing: true,
             block_ads: true,
             zoom: 100,
             bg_color: BG.into(),
+            theme_bg: "#120b1f".into(),
+            theme_bar: "#1d1330".into(),
+            theme_text: "#f3edff".into(),
+            wall: "off".into(),
+            rain_color: "#5fd97a".into(),
+            themes: Vec::new(),
             theme: "black".into(),
             accent: String::new(),
             bar_top: false,
             bar_size: "normal".into(),
             sharp: false,
             tab_mb: true,
+            auto_restore: false,
+            download_dir: String::new(),
         }
     }
 }
@@ -64,8 +84,28 @@ impl Settings {
         json!({
             "engine": self.engine, "sleep_minutes": self.sleep_minutes, "clear_cookies": self.clear_cookies,
             "ask_download": self.ask_download, "block_popups": self.block_popups,
-            "block_permissions": self.block_permissions, "animations": self.animations, "startup_sound": self.startup_sound, "safe_browsing": self.safe_browsing, "block_ads": self.block_ads, "zoom": self.zoom, "bg_color": self.bg_color,
-            "theme": self.theme, "accent": self.accent, "bar_top": self.bar_top, "bar_size": self.bar_size, "sharp": self.sharp, "tab_mb": self.tab_mb,
+            "block_permissions": self.block_permissions, "animations": self.animations, "startup_sound": self.startup_sound, "sounds": self.sounds, "safe_browsing": self.safe_browsing, "block_ads": self.block_ads, "zoom": self.zoom, "bg_color": self.bg_color,
+            "theme": self.theme, "accent": self.accent,
+            "theme_bg": self.theme_bg, "theme_bar": self.theme_bar, "theme_text": self.theme_text, "wall": self.wall, "rain_color": self.rain_color, "themes": self.themes, "shown": self.shown(),
+            "bar_top": self.bar_top, "bar_size": self.bar_size, "sharp": self.sharp, "tab_mb": self.tab_mb,
+            "auto_restore": self.auto_restore, "download_dir": self.download_dir,
+        })
+    }
+
+    /// The colours to draw with: the chosen ones, corrected where something would not be seen.
+    pub fn shown(&self) -> Value {
+        let own = look::readable(&self.theme_bg, &self.theme_bar, &self.theme_text);
+        let (bg, bar) = match self.theme.as_str() {
+            "gray" => ("#1c1c1f", "#27272b"),
+            "night" => ("#0a0f1e", "#131a2f"),
+            "light" => ("#eceef2", "#fbfbfd"),
+            "custom" => (own.0.as_str(), own.1.as_str()),
+            _ => ("#0b0b0b", "#171717"),
+        };
+        let accent = if self.accent.is_empty() { String::new() } else { look::visible(&self.accent, bar, 2.5) };
+        json!({
+            "bg": own.0, "bar": own.1, "text": own.2, "accent": accent, "wall": look::visible(&self.rain_color, bg, 2.0),
+            "bright": self.theme == "custom" && look::light(&own.2) < 0.18,
         })
     }
 
@@ -75,8 +115,19 @@ impl Settings {
             self.engine = e.into();
         }
         let hex = |c: &&str| c.len() == 7 && c.starts_with('#') && c[1..].bytes().all(|b| b.is_ascii_hexdigit());
-        if let Some(c) = v["bg_color"].as_str().filter(hex) {
-            self.bg_color = c.into();
+        let colour = |key: &str, field: &mut String| {
+            if let Some(c) = v[key].as_str().filter(hex) {
+                *field = c.into();
+            }
+        };
+        colour("bg_color", &mut self.bg_color);
+        colour("theme_bg", &mut self.theme_bg);
+        colour("theme_bar", &mut self.theme_bar);
+        colour("theme_text", &mut self.theme_text);
+        colour("rain_color", &mut self.rain_color);
+        // Empty: the theme's own.
+        if let Some(c) = v["accent"].as_str().filter(|c| c.is_empty() || hex(c)) {
+            self.accent = c.into();
         }
         let choice = |key: &str, allowed: &[&str], field: &mut String| {
             if let Some(c) = v[key].as_str().filter(|c| allowed.contains(c)) {
@@ -84,7 +135,19 @@ impl Settings {
             }
         };
         choice("theme", &THEMES, &mut self.theme);
-        choice("accent", &ACCENTS, &mut self.accent);
+        choice("wall", &WALLS, &mut self.wall);
+        // Records from before there was more than one moving picture.
+        if v["wall"].is_null() && v["rain"].as_bool() == Some(true) {
+            self.wall = "rain".into();
+        }
+        if let Some(list) = v["themes"].as_array() {
+            let one = |t: &Value| {
+                let part = |i: usize| t[i].as_str().map(str::to_string);
+                let colour = |i: usize| part(i).filter(|c| hex(&c.as_str()));
+                Some([part(0)?.chars().take(24).collect(), colour(1)?, colour(2)?, colour(3)?])
+            };
+            self.themes = list.iter().filter_map(one).collect();
+        }
         choice("bar_size", &["small", "normal", "big"], &mut self.bar_size);
         let flag = |key: &str, field: &mut bool| *field = v[key].as_bool().unwrap_or(*field);
         flag("clear_cookies", &mut self.clear_cookies);
@@ -93,11 +156,16 @@ impl Settings {
         flag("block_permissions", &mut self.block_permissions);
         flag("animations", &mut self.animations);
         flag("startup_sound", &mut self.startup_sound);
+        flag("sounds", &mut self.sounds);
         flag("safe_browsing", &mut self.safe_browsing);
         flag("block_ads", &mut self.block_ads);
         flag("bar_top", &mut self.bar_top);
         flag("sharp", &mut self.sharp);
         flag("tab_mb", &mut self.tab_mb);
+        flag("auto_restore", &mut self.auto_restore);
+        if let Some(folder) = v["download_dir"].as_str() {
+            self.download_dir = folder.into();
+        }
         self.sleep_minutes = v["sleep_minutes"].as_u64().unwrap_or(self.sleep_minutes);
         self.zoom = v["zoom"].as_u64().unwrap_or(self.zoom).clamp(30, 300);
     }
@@ -131,6 +199,7 @@ pub struct Store {
     pub background: String,      // new tab picture as a data address, empty = none
     seen: HashMap<String, String>, // site -> icon address, of the pages shown in this run
     groups_text: String,          // what groups.json holds, so it is written only when that changes
+    tabs_text: String,            // the same for session.json
 }
 
 pub fn host(url: &str) -> &str {
@@ -191,7 +260,7 @@ impl Store {
         let bookmarks = list(read_json(&dir.join("bookmarks.json"))).unwrap_or_default();
         let tiles = list(read_json(&dir.join("tiles.json")));
         let background = std::fs::read_to_string(dir.join("background.txt")).ok().filter(|d| is_picture(d)).unwrap_or_default();
-        Store { dir, settings, bookmarks, history: None, tiles, background, seen: HashMap::new(), groups_text: String::new() }
+        Store { dir, settings, bookmarks, history: None, tiles, background, seen: HashMap::new(), groups_text: String::new(), tabs_text: String::new() }
     }
 
     pub fn save_settings(&self) {
@@ -240,6 +309,18 @@ impl Store {
         let text = Value::from_iter(groups.iter().map(|g| json!({ "name": g.name, "color": g.color, "tabs": list_json(&g.tabs) }))).to_string();
         if text != self.groups_text && std::fs::write(self.dir.join("groups.json"), &text).is_ok() {
             self.groups_text = text;
+        }
+    }
+
+    /// The tabs outside groups that were open last time.
+    pub fn last_tabs(&self) -> Vec<Bookmark> {
+        read_json(&self.dir.join("session.json")).as_array().map(|a| parse_list(a)).unwrap_or_default()
+    }
+
+    pub fn save_tabs(&mut self, tabs: &[Bookmark]) {
+        let text = list_json(tabs).to_string();
+        if text != self.tabs_text && std::fs::write(self.dir.join("session.json"), &text).is_ok() {
+            self.tabs_text = text;
         }
     }
 
@@ -399,6 +480,8 @@ impl Store {
     pub fn clear_history(&mut self) {
         let _ = std::fs::remove_file(self.dir.join("history.tsv"));
         self.history = None;
+        let _ = std::fs::remove_file(self.dir.join("session.json"));
+        self.tabs_text.clear();
     }
 
     /// The list only; downloaded files stay.
@@ -419,6 +502,18 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn last_tabs_come_back() {
+        let dir = std::env::temp_dir().join(format!("wisp-tabs-{}", std::process::id()));
+        let mut s = Store::open(dir.clone());
+        assert!(s.last_tabs().is_empty());
+        s.save_tabs(&[Bookmark { name: "T".into(), url: "https://a.example/".into(), folder: String::new(), icon: String::new() }]);
+        assert_eq!(Store::open(dir.clone()).last_tabs()[0].url, "https://a.example/");
+        s.clear_history();
+        assert!(Store::open(dir.clone()).last_tabs().is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn groups_come_back() {

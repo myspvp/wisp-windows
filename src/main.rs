@@ -5,6 +5,7 @@ mod adblock;
 mod desktop;
 mod ext;
 mod import;
+mod look;
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
 mod platform;
 #[cfg(target_os = "macos")]
@@ -37,17 +38,24 @@ use tao::window::Fullscreen;
 use wry::{Rect, WebContext, WebView, WebViewBuilder};
 
 use platform::Guard;
+use sound::Sound;
 use store::{Bookmark, SavedGroup, Settings, Store, host};
 
 // The tool bar, from the settings and read wherever a view is placed: its height with its margin (same as
 // BAR in ui.html), which side it is on, and whether corners are sharp.
 static BAR_H: AtomicU32 = AtomicU32::new(100);
+/// The owner's own page is open: it takes the bar's place too.
+static PANEL: AtomicBool = AtomicBool::new(false);
+/// The open box is a circle: the private and owner's modes grow out of their button and shrink back into it.
+static ROUND: AtomicBool = AtomicBool::new(false);
 static BAR_ON_TOP: AtomicBool = AtomicBool::new(false);
 static SHARP: AtomicBool = AtomicBool::new(false);
 const TOP_H: f64 = 36.0; // our title strip, same as TOP in ui.html
 const WEIGH_EVERY: Duration = Duration::from_secs(3);
 
 enum Msg {
+    #[cfg(windows)]
+    Audio(u32, bool), // the page of a tab started or stopped playing sound
     Ui(String),
     Url(u32, String),
     Title(u32, String),
@@ -67,6 +75,8 @@ enum Msg {
     #[cfg(windows)]
     Link(String), // asked to open from outside
     #[cfg(windows)]
+    Panel(String), // the address of the owner's own page
+    #[cfg(windows)]
     Command(&'static str), // a Ctrl shortcut
     #[cfg(windows)]
     Keys(u32, String, String), // the password script of a tab: the page's address, what it asked
@@ -74,12 +84,58 @@ enum Msg {
     Verified(vault::Check, String, String, String), // the PIN question was answered: for what, site, user name
 }
 
+/// A button the owner of this computer added for themselves: %USERPROFILE%\.wisp\personal.json names it and
+/// the command that prints the address it opens. Without that file there is no button.
+#[cfg(windows)]
+fn personal() -> Option<&'static (String, Vec<String>)> {
+    static OWN: OnceLock<Option<(String, Vec<String>)>> = OnceLock::new();
+    OWN.get_or_init(|| {
+        let file = PathBuf::from(std::env::var_os("USERPROFILE")?).join(".wisp/personal.json");
+        let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+        let run = v["run"].as_array()?.iter().map(|a| a.as_str().map(String::from)).collect::<Option<Vec<_>>>()?;
+        Some((v["title"].as_str()?.into(), run)).filter(|(_, run)| !run.is_empty())
+    })
+    .as_ref()
+}
+
+fn personal_title() -> Option<&'static str> {
+    #[cfg(windows)]
+    return personal().map(|(title, _)| title.as_str());
+    #[cfg(not(windows))]
+    None
+}
+
+/// Runs that command off the window's thread; only an address on this computer is opened.
+#[cfg(windows)]
+fn open_personal(proxy: EventLoopProxy<Msg>) {
+    use std::os::windows::process::CommandExt;
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let Some((_, run)) = personal() else { return };
+    std::thread::spawn(move || {
+        let Ok(out) = std::process::Command::new(&run[0]).args(&run[1..]).creation_flags(NO_WINDOW).output() else { return };
+        let text = String::from_utf8_lossy(&out.stdout);
+        if let Some(url) = text.lines().map(str::trim).rfind(|l| l.starts_with("http://127.0.0.1:")) {
+            let _ = proxy.send_event(Msg::Panel(url.into()));
+        }
+    });
+}
+
+/// Marks a pinned tab in session.json.
+const PINNED: &str = "pin";
+
+/// How long one PIN answer keeps the password list open.
+#[cfg(windows)]
+const PW_OPEN: Duration = Duration::from_secs(5 * 60);
+
 struct Tab {
     id: u32,
     url: String,
     title: String,
     icon: String,
     volume: u8, // 0..=100, not saved
+    unmuted: u8, // the volume the speaker on the tab brings back
+    audible: bool, // the page is playing sound
+    pinned: bool, // small, first in the strip, cannot be closed, comes back by itself
     recorded: String, // last address written to history
     private: bool,
     opener: Option<u32>, // the tab whose page opened this one
@@ -93,7 +149,7 @@ struct Tab {
 
 impl Tab {
     fn new(id: u32, url: String, private: bool) -> Tab {
-        Tab { id, url, title: String::new(), icon: String::new(), volume: 100, recorded: String::new(), private, opener: None, group: None, view: None, loaded: false, ready_at: None, last_active: Instant::now() }
+        Tab { id, url, title: String::new(), icon: String::new(), volume: 100, unmuted: 100, audible: false, pinned: false, recorded: String::new(), private, opener: None, group: None, view: None, loaded: false, ready_at: None, last_active: Instant::now() }
     }
 }
 
@@ -112,6 +168,7 @@ struct Engine {
     ctx: Rc<RefCell<WebContext>>,
     guard: Guard,
     ask_download: Rc<Cell<bool>>,
+    download_dir: Rc<RefCell<PathBuf>>,
     safe_browsing: Rc<Cell<bool>>,
 }
 
@@ -207,33 +264,57 @@ fn new_tab_url(store: &Store, private: bool) -> String {
         })
         .collect();
     let label = if private { concat!("<div class=p>", include_str!("incognito.svg"), "Gizli Mod</div>") } else { "" };
+    let parts = look_of(store, private);
+    let text = |k: &str| parts[k].as_str().unwrap_or_default().to_string();
+    let mut picture = String::new();
+    if !private && !store.background.is_empty() {
+        // Shadow keeps the date readable on a bright picture.
+        let _ = write!(picture, "<style>html{{background:url({}) center/cover no-repeat}}body{{background:transparent;text-shadow:0 1px 8px #000}}#date{{color:#e2e2ec}}</style>", store.background);
+    }
+    let html = include_str!("newtab.html")
+        .replace("{{THEMES}}", include_str!("theme.css"))
+        .replace("{{THEME}}", &text("theme"))
+        .replace("{{CLASS}}", &text("cls"))
+        .replace("{{VARS}}", &text("vars"))
+        .replace("{{CSS}}", &text("css"))
+        .replace("{{WALL}}", &text("wall"))
+        .replace("{{COLOUR}}", &text("colour"))
+        .replace("{{KEY}}", page_key()).replace("{{LABEL}}", label).replace("{{TILES}}", &tiles) + &picture;
+    format!("data:text/html;charset=utf-8,{}", encode(&html))
+}
+
+/// Everything about a new tab page that the looks settings change, so an open page can be repainted in place.
+fn look_of(store: &Store, private: bool) -> serde_json::Value {
     let s = &store.settings;
+    let shown = s.shown();
+    let part = |k: &str| shown[k].as_str().unwrap_or_default().to_string();
     let mut theme = s.theme.as_str();
-    let mut extra = String::from("<style>");
-    // A colour the user chose stays, with the text that can be read on it.
-    if s.bg_color != store::BG {
-        let _ = write!(extra, "html,body{{background:{}}}", s.bg_color);
+    let mut css = String::new();
+    // A private tab stays black, and the user's own theme has its own background.
+    if !private && theme != "custom" && s.bg_color != store::BG {
+        // A colour the user chose stays, with the text that can be read on it.
+        let _ = write!(css, "html,body{{background:{}}}", s.bg_color);
         let light = luminance(&s.bg_color) > 128;
         if light != (theme == "light") {
             theme = if light { "light" } else { "black" };
         }
     }
-    if !store.background.is_empty() {
+    if !private && !store.background.is_empty() {
         theme = "black";
-        // Shadow keeps the date readable on a bright picture.
-        let _ = write!(extra, "html{{background:url({}) center/cover no-repeat}}body{{background:transparent;text-shadow:0 1px 8px #000}}#date{{color:#e2e2ec}}", store.background);
     }
-    if !store.settings.animations {
-        extra.push_str("*{transition:none!important}");
+    if !s.animations {
+        css.push_str("*{transition:none!important}");
     }
-    extra.push_str("</style>");
-    let html = include_str!("newtab.html")
-        .replace("{{THEMES}}", include_str!("theme.css"))
-        .replace("{{THEME}}", theme)
-        .replace("{{SHARP}}", if s.sharp { "sharp" } else { "" })
-        .replace("{{ACCENT}}", &s.accent)
-        .replace("{{KEY}}", page_key()).replace("{{LABEL}}", label).replace("{{TILES}}", &tiles) + &extra;
-    format!("data:text/html;charset=utf-8,{}", encode(&html))
+    let classes = [(s.sharp, "sharp"), (private, "private"), (shown["bright"] == true, "bright")];
+    let mut vars = format!("--cbg:{};--cbar:{};--ctext:{}", part("bg"), part("bar"), part("text"));
+    if !s.accent.is_empty() {
+        let _ = write!(vars, ";--accent:{}", part("accent"));
+    }
+    let colour = if private { "#ffffff".into() } else { part("wall") };
+    json!({
+        "theme": theme, "cls": classes.iter().filter(|c| c.0).map(|c| c.1).collect::<Vec<_>>().join(" "), "vars": vars, "css": css,
+        "wall": if s.wall == "off" { "" } else { &s.wall }, "colour": colour,
+    })
 }
 
 /// How light a #rrggbb colour looks, 0 to 255.
@@ -248,6 +329,8 @@ fn edges(window: &Window) -> (f64, f64) {
     // Windows only: the Mac window can be full screen with its bars on.
     if cfg!(windows) && window.fullscreen().is_some() {
         (0.0, 0.0)
+    } else if PANEL.load(Ordering::Relaxed) {
+        (TOP_H, 0.0)
     } else if BAR_ON_TOP.load(Ordering::Relaxed) {
         (TOP_H + bar, 0.0)
     } else {
@@ -274,15 +357,32 @@ fn parked_bounds(window: &Window) -> Rect {
     }
 }
 
+/// Where `name` can be saved in `folder` without overwriting what is there.
+fn free_name(folder: &Path, name: &str) -> PathBuf {
+    let (stem, end) = match name.rsplit_once('.') {
+        Some((stem, end)) if !stem.is_empty() => (stem, format!(".{end}")),
+        _ => (name, String::new()),
+    };
+    let mut at = folder.join(name);
+    let mut n = 1;
+    while at.exists() {
+        at = folder.join(format!("{stem} ({n}){end}"));
+        n += 1;
+    }
+    at
+}
+
 /// `url` is loaded, unless the view is for a window `opener` asked for: the engine loads that one itself.
 fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: Option<&platform::Opener>) -> WebView {
     let (title, done) = (e.proxy.clone(), e.proxy.clone());
     let (ask, hwnd) = (e.ask_download.clone(), platform::handle(&e.window));
+    let folder = e.download_dir.clone();
     let (message, load) = (e.proxy.clone(), e.proxy.clone());
     let bounds = content_bounds(&e.window);
     let mut ctx = e.ctx.borrow_mut();
     let builder = WebViewBuilder::new_with_web_context(&mut ctx)
         .with_initialization_script(include_str!("ddg.js"))
+        .with_initialization_script_for_main_only(include_str!("resume.js"), true)
         .with_initialization_script_for_main_only(include_str!("volume.js"), false)
         .with_incognito(private)
         .with_visible(false)
@@ -295,6 +395,10 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let short: String = url.chars().take(200).collect();
             let allow = !ask.get() || platform::confirm(hwnd, &format!("\"{name}\" indirilsin mi?\n\n{short}"));
+            // A folder that is gone (unplugged disk) falls back to the engine's own.
+            if allow && folder.borrow().is_dir() {
+                *path = free_name(&folder.borrow(), &name);
+            }
             if allow && !private {
                 let _ = done.send_event(Msg::Downloaded(path.to_string_lossy().into_owned(), url));
             }
@@ -357,6 +461,10 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
     #[cfg(windows)]
     {
         let full = e.proxy.clone();
+        let audio = e.proxy.clone();
+        platform::on_audio(&view, move |on| {
+            let _ = audio.send_event(Msg::Audio(id, on));
+        });
         platform::on_fullscreen(&view, move |on| {
             let _ = full.send_event(Msg::Fullscreen(id, on));
         });
@@ -403,7 +511,12 @@ fn shape(window: &Window, ui: &WebView, drop: Option<[f64; 4]>) {
     let px = |v: f64| (v * scale).round() as i32;
     let (top, bar) = edges(window);
     let drop = drop.filter(|_| top > 0.0); // a video over the whole screen hides an open box too
-    let corner = if SHARP.load(Ordering::Relaxed) { 6.0 } else { 28.0 };
+    let mut corner = if SHARP.load(Ordering::Relaxed) { 6.0 } else { 28.0 };
+    // A rectangle rounded by its own width is a circle.
+    // shortcut: macOS cuts no corners, so it grows as a square there; a real circle needs a mask layer in mac.rs.
+    if let Some(d) = drop.filter(|_| ROUND.load(Ordering::Relaxed)) {
+        corner = d[2];
+    }
     platform::cut(ui, size.width as i32, size.height as i32, px(top), px(bar), drop.map(|r| r.map(px)), px(corner));
 }
 
@@ -432,12 +545,15 @@ struct App {
     store: Store,
     tabs: Vec<Tab>,
     groups: Vec<Group>,
+    last: Vec<Bookmark>, // last time's tabs, until the offer to bring them back is answered
     active: u32,
+    unlocked: Option<Instant>, // until when the password list is open
     private: bool, // private mode: only private tabs and groups are shown
     other: u32,    // the tab shown when the mode was last left
     drop: Option<[f64; 4]>, // the open box next to a bar
     // When to give the shown page its white default back (it is dark while the page redraws).
     whiten_at: Option<Instant>,
+    panel: Option<WebView>, // the owner's own page, a mode like the private one; dropped when left
     opening: bool,
     closed: Vec<String>,   // addresses of closed tabs, for reopening; never written down
     start: Option<String>, // the link the program was started with
@@ -457,10 +573,15 @@ impl App {
             }
             self.engine.window.set_fullscreen(None);
         }
+        #[cfg(windows)]
+        if id != self.active {
+            self.float_video(id);
+        }
         let zoom = self.store.settings.zoom;
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == self.active) {
             t.last_active = Instant::now();
         }
+        self.panel = None;
         self.active = id;
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
             if t.view.is_none() {
@@ -473,6 +594,26 @@ impl App {
             }
         }
         self.show_active();
+    }
+
+    /// The video playing in the tab being left goes on in a small window; coming back takes it in again.
+    /// shortcut: a player inside another site's frame is not found; only the page's own videos are.
+    #[cfg(windows)]
+    fn float_video(&self, to: u32) {
+        let tab = |id| self.tabs.iter().find(|t| t.id == id);
+        let run = |t: &Tab, script: &str| {
+            if let Some(v) = &t.view {
+                // As a click of the user's: the engine opens the small window for nothing less.
+                platform::devtools(v, "Runtime.evaluate", &json!({ "expression": script, "userGesture": true }), |_| {});
+            }
+        };
+        if let Some(t) = tab(to) {
+            run(t, "document.pictureInPictureElement && document.exitPictureInPicture()");
+        }
+        // Never across the line between private and ordinary tabs.
+        if let Some(from) = tab(self.active).filter(|f| f.audible && f.volume > 0 && tab(to).is_some_and(|t| t.private == f.private)) {
+            run(from, "[...document.querySelectorAll('video')].find(v => !v.paused && !v.muted && v.videoWidth > 200 && !v.disablePictureInPicture)?.requestPictureInPicture()");
+        }
     }
 
     /// Shows the active tab's page and hides the rest. While it is still loading the old page stays.
@@ -530,6 +671,50 @@ impl App {
         self.store.save_groups(&saved);
     }
 
+    /// Writes down the open tabs outside groups, private ones left out.
+    fn keep_tabs(&mut self) {
+        let mut open: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| !t.private && t.group.is_none() && !is_new_tab(&t.url))
+            .map(|t| Bookmark { name: t.title.clone(), url: t.url.clone(), folder: if t.pinned { PINNED.into() } else { String::new() }, icon: t.icon.clone() })
+            .collect();
+        // Opened and closed again without answering: last time's tabs are offered once more.
+        if open.iter().all(|b| b.folder == PINNED) {
+            open.extend(self.last.iter().cloned());
+        }
+        self.store.save_tabs(&open);
+    }
+
+    /// Last time's pinned tabs are there at once; the rest wait to be asked for.
+    fn restore_pinned(&mut self) {
+        let (pinned, rest): (Vec<_>, Vec<_>) = self.store.last_tabs().into_iter().partition(|b| b.folder == PINNED);
+        for t in pinned {
+            self.tabs.push(Tab { title: t.name, icon: t.icon, recorded: t.url.clone(), pinned: true, ..Tab::new(new_id(), t.url, false) });
+        }
+        self.last = rest;
+    }
+
+    #[cfg(windows)]
+    fn pinned(&self, id: u32) -> bool {
+        self.tabs.iter().any(|t| t.id == id && t.pinned)
+    }
+
+    /// Brings last time's tabs back, asleep but for the one shown.
+    fn restore_tabs(&mut self) {
+        let blank = self.current().filter(|t| is_new_tab(&t.url) && t.group.is_none()).map(|t| t.id);
+        let mut first = None;
+        for t in std::mem::take(&mut self.last) {
+            let id = new_id();
+            first.get_or_insert(id);
+            self.tabs.push(Tab { title: t.name, icon: t.icon, recorded: t.url.clone(), ..Tab::new(id, t.url, false) });
+        }
+        if let Some(first) = first {
+            self.switch(first);
+            self.tabs.retain(|t| Some(t.id) != blank);
+        }
+    }
+
     /// Puts a tab before the tab `before` (0: at the end), in the group `group` (0: in none).
     fn move_tab(&mut self, id: u32, before: u32, group: u32) {
         let Some(from) = self.tabs.iter().position(|t| t.id == id) else { return };
@@ -539,7 +724,9 @@ impl App {
         let mut tab = self.tabs.remove(from);
         tab.group = self.groups.iter().find(|g| g.id == group && g.private == tab.private).map(|g| g.id);
         let to = self.tabs.iter().position(|t| t.id == before).unwrap_or(self.tabs.len());
+        tab.pinned &= tab.group.is_none();
         self.tabs.insert(to, tab);
+        self.tabs.sort_by_key(|t| !t.pinned); // stable: pinned ones stay in front, the order within each kept
     }
 
     /// Private mode opens like a fresh browser; leaving it goes back to where the ordinary tabs were.
@@ -549,12 +736,19 @@ impl App {
             return;
         }
         self.private = on;
+        self.chime(if on { Sound::Private } else { Sound::Public });
         let back = std::mem::replace(&mut self.other, self.active);
         let mine = |t: &&Tab| t.private == on;
         let target = self.tabs.iter().find(|t| t.id == back && mine(t)).or_else(|| self.tabs.iter().rfind(|t| mine(t) && t.group.is_none()));
         match target.map(|t| t.id) {
             Some(id) => self.switch(id),
             None => self.open_tab(None),
+        }
+    }
+
+    fn chime(&self, sound: Sound) {
+        if self.store.settings.sounds {
+            sound::play(sound);
         }
     }
 
@@ -604,6 +798,16 @@ impl App {
     }
 
     /// Redraws the open new tab pages, so a new background or box shows at once.
+    /// New tab pages take the new looks where they are: loading them again would blink their icons away.
+    fn repaint_new_tabs(&mut self) {
+        for t in self.tabs.iter_mut().filter(|t| is_new_tab(&t.url)) {
+            t.url = new_tab_url(&self.store, t.private);
+            if let Some(v) = &t.view {
+                let _ = v.evaluate_script(&format!("window.repaint && repaint({})", look_of(&self.store, t.private)));
+            }
+        }
+    }
+
     fn refresh_new_tab(&mut self) {
         for t in self.tabs.iter_mut().filter(|t| is_new_tab(&t.url)) {
             t.url = new_tab_url(&self.store, t.private);
@@ -626,6 +830,7 @@ impl App {
         self.engine.guard.block_popups.set(s.block_popups);
         self.engine.guard.block_permissions.set(s.block_permissions);
         self.engine.ask_download.set(s.ask_download);
+        *self.engine.download_dir.borrow_mut() = PathBuf::from(&s.download_dir);
         self.engine.guard.block_ads.set(s.block_ads);
         self.engine.safe_browsing.set(s.safe_browsing);
         for v in self.tabs.iter().filter_map(|t| t.view.as_ref()) {
@@ -657,14 +862,14 @@ impl App {
             .tabs
             .iter()
             .filter(|t| t.private == self.private)
-            .map(|t| json!({ "id": t.id, "title": t.title, "icon": t.icon, "sleeping": t.view.is_none(), "private": t.private, "group": t.group.unwrap_or(0) }))
+            .map(|t| json!({ "id": t.id, "title": t.title, "icon": t.icon, "sleeping": t.view.is_none(), "pinned": t.pinned, "loud": t.audible && t.view.is_some(), "muted": t.volume == 0, "private": t.private, "group": t.group.unwrap_or(0) }))
             .collect();
         let groups: Vec<_> = self.groups.iter().filter(|g| g.private == self.private).map(|g| json!({ "id": g.id, "name": g.name, "color": g.color })).collect();
         let real = self.current().map(|t| t.url.clone()).unwrap_or_default();
         let blank = is_new_tab(&real);
         let shown = if blank { String::new() } else { search_query(&real).unwrap_or_else(|| real.clone()) };
         json!({
-            "tabs": list, "groups": groups, "active": self.active, "url": shown, "private": self.private,
+            "tabs": list, "groups": groups, "active": self.active, "url": shown, "private": self.private, "personal": personal_title(), "panel": self.panel.is_some(), "restore": if self.private { 0 } else { self.last.len() },
             "volume": self.current().map_or(100, |t| t.volume),
             "saveable": !self.private && !blank,
             "bm": self.store.bookmarks.iter().find(|b| b.url == real).map(|b| json!({ "name": b.name, "folder": b.folder })),
@@ -700,24 +905,57 @@ impl App {
         json!(items)
     }
 
-    /// The saved sites and names, without the passwords.
+    /// The saved sites, and while the list is open the user names too; never the passwords.
     #[cfg(windows)]
     fn send_passwords(&self, ui: &WebView) {
-        let _ = ui.evaluate_script(&format!("showPasswords({})", json!(vault::list(&self.owner))));
+        let open = self.unlocked.is_some();
+        let all: Vec<_> = vault::list(&self.owner).into_iter().map(|(site, user)| (site, if open { user } else { String::new() })).collect();
+        let _ = ui.evaluate_script(&format!("showPasswords({}, {open})", json!(all)));
     }
 
     #[cfg(windows)]
     fn verified(&mut self, ui: &WebView, check: vault::Check, what: &str, site: &str, user: &str) {
         let hwnd = platform::handle(&self.engine.window);
+        // No PIN set up: the Windows account's own password is asked for, and only an account without one is let by.
+        let check = if check == vault::Check::Unavailable { vault::account_password(hwnd) } else { check };
         let allowed = check == vault::Check::Yes
-            || (check == vault::Check::Unavailable && platform::confirm(hwnd, "Bu bilgisayarda Windows PIN'i kurulu değil.\n\nŞifre yine de açılsın mı?"));
-        let Some(password) = vault::password(&self.owner, site, user).filter(|_| allowed) else { return };
+            || (check == vault::Check::Unavailable && platform::confirm(hwnd, "Bu bilgisayarda Windows PIN'i ya da şifresi yok.\n\nŞifre yine de açılsın mı?"));
+        if !allowed {
+            return;
+        }
+        match what {
+            "pw_open" => {
+                self.unlocked = Some(Instant::now() + PW_OPEN);
+                self.send_passwords(ui);
+                let _ = ui.evaluate_script(&format!("showSite({})", json!(site)));
+                return;
+            }
+            "pw_export" => return self.export_passwords(ui),
+            _ => {}
+        }
+        let Some(password) = vault::password(&self.owner, site, user) else { return };
         let script = if what == "pw_copy" {
             format!("passwordCopied({})", vault::copy(hwnd, &password))
         } else {
             format!("showPassword({})", json!({ "site": site, "user": user, "password": password, "edit": what == "pw_edit" }))
         };
         let _ = ui.evaluate_script(&script);
+    }
+
+    /// Writes every saved password to a file the user names, in the columns other browsers read.
+    #[cfg(windows)]
+    fn export_passwords(&mut self, ui: &WebView) {
+        let rows: Vec<_> = vault::list(&self.owner).into_iter().filter_map(|(site, user)| vault::password(&self.owner, &site, &user).map(|p| (site, user, p))).collect();
+        let said = if rows.is_empty() {
+            "Kayıtlı şifre yok".into()
+        } else {
+            let Some(file) = platform::save_file(platform::handle(&self.engine.window), "Wisp Şifreleri.csv") else { return };
+            match std::fs::write(file, import::to_csv(&rows)) {
+                Ok(()) => format!("Dışa aktarıldı: {} şifre. Dosyada şifreler açık yazılı, işin bitince sil", rows.len()),
+                Err(_) => "Dosya yazılamadı".into(),
+            }
+        };
+        let _ = ui.evaluate_script(&format!("importDone({})", json!(said)));
     }
 
     /// What the password script of the page in tab `id` asked.
@@ -729,6 +967,9 @@ impl App {
         let Some(view) = self.tabs.iter().find(|t| t.id == id && !t.private).and_then(|t| t.view.as_ref()) else { return };
         // The site is the one the engine says the message came from, never the page's own words.
         let (Some(number), Some(site), Some(user)) = (message["wispKeys"].as_u64(), vault::site(address), asked["user"].as_str()) else { return };
+        // A change-password form has no name box: with one entry for the site, it is that one's new password.
+        let only = user.is_empty().then(|| vault::list(&self.owner).into_iter().filter(|(s, _)| *s == site).collect::<Vec<_>>()).filter(|l| l.len() == 1);
+        let user = only.as_ref().filter(|_| asked["k"] == "save").map_or(user, |l| l[0].1.as_str());
         // A name left empty would match any entry when asking, but only the nameless one when saving.
         let saved = |any: bool| vault::list(&self.owner).into_iter().find(|(s, u)| *s == site && (u == user || any && user.is_empty()));
         match asked["k"].as_str() {
@@ -766,6 +1007,7 @@ impl App {
         let mut ask_bar = "";
         match name {
             "new" => {
+                self.chime(Sound::Tab);
                 self.open_tab(None);
                 ask_bar = "new";
             }
@@ -774,13 +1016,17 @@ impl App {
                     self.open_tab(Some(url));
                 }
             }
-            "close" => self.close(self.active, None),
-            "private" => self.set_private(!self.private),
+            "close" if !self.pinned(self.active) => {
+                self.chime(Sound::Close);
+                self.close(self.active, None);
+            }
+            // Through the bar, which covers the window first; a full screen video has none.
+            "private" if self.engine.window.fullscreen().is_some() => self.set_private(!self.private),
             "next" | "prev" if row.len() > 1 => {
                 let step = if name == "next" { 1 } else { row.len() - 1 };
                 self.switch(row[(at + step) % row.len()]);
             }
-            "address" | "bookmark" | "history" | "downloads" => ask_bar = name,
+            "private" | "address" | "bookmark" | "history" | "downloads" => ask_bar = name,
             digit => {
                 // 9 is the last one, as in other browsers.
                 if let Ok(n @ 1..=9) = digit.parse::<usize>()
@@ -848,18 +1094,45 @@ impl App {
         let number = |k: &str| v[k].as_u64().unwrap_or(0) as u32;
         match v["cmd"].as_str().unwrap_or("") {
             "ad_ready" => self.apply_settings(),
-            "ready" if !self.tabs.iter().any(|t| t.group.is_none()) => {
+            "ready" if self.current().is_none() => {
                 if self.store.settings.startup_sound {
-                    sound::play();
+                    sound::play(Sound::Start);
+                }
+                if self.store.settings.auto_restore {
+                    self.restore_tabs();
                 }
                 let first = self.start.take();
-                self.open_tab(first);
+                if first.is_some() || !self.tabs.iter().any(|t| t.group.is_none() && !t.pinned) {
+                    self.open_tab(first);
+                }
             }
-            "new" => self.open_tab(None),
+            "restore" if !self.private => {
+                if v["yes"] == true {
+                    self.restore_tabs();
+                } else {
+                    self.last.clear();
+                }
+            }
+            "new" => {
+                self.chime(Sound::Tab);
+                self.open_tab(None);
+            }
             "switch" if self.tabs.iter().any(|t| t.id == id && t.private == self.private) => self.switch(id),
             "private" => self.set_private(!self.private),
+            #[cfg(windows)]
+            "personal" => {
+                // It sounds like the private mode it behaves like.
+                if self.panel.take().is_some() {
+                    self.chime(Sound::Public);
+                    self.show_active();
+                } else {
+                    self.chime(Sound::Private);
+                    open_personal(self.engine.proxy.clone());
+                }
+            }
             "move" => self.move_tab(id, number("before"), number("group")),
             "group_new" => {
+                self.chime(Sound::Saved);
                 let (id, private) = (new_id(), self.private);
                 self.groups.push(Group { id, name: group_name(&text("name")), color: text("color"), private });
             }
@@ -874,7 +1147,27 @@ impl App {
                 self.tabs.iter_mut().filter(|t| t.group == Some(group)).for_each(|t| t.group = None);
                 self.groups.retain(|g| g.id != group);
             }
-            "close" if self.tabs.iter().any(|t| t.id == id) => self.close(id, None),
+            "close" if self.tabs.iter().any(|t| t.id == id && !t.pinned) => {
+                self.chime(Sound::Close);
+                self.close(id, None);
+            }
+            "pin" => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id && !t.private) {
+                    t.pinned = !t.pinned;
+                    t.group = None;
+                    self.tabs.sort_by_key(|t| !t.pinned);
+                }
+            }
+            "mute" => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    if t.volume == 0 {
+                        t.volume = t.unmuted;
+                    } else {
+                        t.unmuted = std::mem::replace(&mut t.volume, 0);
+                    }
+                    apply_volume(t);
+                }
+            }
             "go" => {
                 let url = normalize(&text("text"), &self.store.settings.engine);
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == self.active) {
@@ -885,11 +1178,13 @@ impl App {
                 }
             }
             "drop" => {
+                ROUND.store(v["round"].as_bool().unwrap_or(false), Ordering::Relaxed);
                 let n = |k: &str| v[k].as_f64().unwrap_or(0.0);
                 self.drop = v["open"].as_bool().unwrap_or(false).then(|| [n("x"), n("y"), n("w"), n("h")]);
                 shape(&self.engine.window, ui, self.drop);
             }
             "bm_save" => {
+                self.chime(Sound::Saved);
                 if let Some(t) = self.current().filter(|t| !t.private && !is_new_tab(&t.url)) {
                     let (url, name) = (t.url.clone(), text("name"));
                     let mut b = Bookmark { name: if name.is_empty() { url.clone() } else { name }, url, folder: text("folder"), icon: t.icon.clone() };
@@ -942,6 +1237,16 @@ impl App {
                     apply_volume(t);
                 }
             }
+            #[cfg(windows)]
+            "download_dir" => {
+                let picked = if v["reset"] == true { Some(PathBuf::new()) } else { platform::pick_folder(platform::handle(&self.engine.window)) };
+                if let Some(folder) = picked {
+                    self.store.settings.download_dir = folder.to_string_lossy().into_owned();
+                    self.store.save_settings();
+                    self.apply_settings();
+                    let _ = ui.evaluate_script(&format!("downloadDir({})", json!(self.store.settings.download_dir)));
+                }
+            }
             "settings" => {
                 self.store.settings.apply(&v["values"]);
                 self.store.save_settings();
@@ -950,8 +1255,8 @@ impl App {
                 if has("bar_top") || has("bar_size") || has("sharp") {
                     layout(&self.engine.window, ui, &self.tabs, self.drop);
                 }
-                if ["bg_color", "theme", "accent", "sharp", "animations"].into_iter().any(has) {
-                    self.refresh_new_tab();
+                if ["bg_color", "theme", "theme_bg", "theme_bar", "theme_text", "wall", "rain_color", "accent", "sharp", "animations"].into_iter().any(has) {
+                    self.repaint_new_tabs();
                 }
             }
             "background" => {
@@ -988,16 +1293,21 @@ impl App {
             }
             #[cfg(windows)]
             "pw_list" => self.send_passwords(ui),
-            // Seeing, copying and changing a password all need the PIN first.
             #[cfg(windows)]
-            what @ ("pw_show" | "pw_copy" | "pw_edit") => {
-                let (proxy, what, site, user) = (self.engine.proxy.clone(), what.to_string(), text("site"), v["user"].as_str().unwrap_or("").to_string());
-                vault::verify(platform::handle(&self.engine.window), "Kayıtlı şifreyi açmak için doğrula", move |check| {
-                    let _ = proxy.send_event(Msg::Verified(check, what, site, user));
+            cmd @ ("pw_open" | "pw_export") => {
+                // A site opens for a while on one answer; taking the passwords out asks every time.
+                let why = if cmd == "pw_open" { "Şifreleri açmak için doğrula" } else { "Şifreleri dışa aktarmak için doğrula" };
+                let (proxy, what, site) = (self.engine.proxy.clone(), cmd.to_string(), text("site"));
+                vault::verify(platform::handle(&self.engine.window), why, move |check| {
+                    let _ = proxy.send_event(Msg::Verified(check, what, site, String::new()));
                 });
             }
             #[cfg(windows)]
-            "pw_save" => {
+            what @ ("pw_show" | "pw_copy" | "pw_edit") if self.unlocked.is_some() => {
+                self.verified(ui, vault::Check::Yes, what, &text("site"), v["user"].as_str().unwrap_or(""));
+            }
+            #[cfg(windows)]
+            "pw_save" if self.unlocked.is_some() => {
                 let raw = |k: &str| v[k].as_str().unwrap_or("");
                 let (site, old, user, password) = (raw("site"), raw("old"), raw("user"), raw("password"));
                 let known = vault::list(&self.owner).iter().any(|(s, u)| s == site && u == old);
@@ -1007,7 +1317,7 @@ impl App {
                 self.send_passwords(ui);
             }
             #[cfg(windows)]
-            "pw_del" => {
+            "pw_del" if self.unlocked.is_some() => {
                 let (site, user) = (text("site"), v["user"].as_str().unwrap_or(""));
                 if platform::confirm(platform::handle(&self.engine.window), &format!("{site} için kayıtlı şifre silinsin mi?\n\n{user}")) {
                     vault::delete(&self.owner, &site, user);
@@ -1122,6 +1432,25 @@ impl App {
                 let said = match import::read(&local_data(), &from, &self.ext_dir.with_file_name("")) {
                     Ok((marks, visits)) => self.imported(marks, visits),
                     Err(why) => why,
+                };
+                let _ = ui.evaluate_script(&format!("importDone({})", json!(said)));
+            }
+            #[cfg(windows)]
+            "import_passwords" => {
+                let (mut added, mut skipped) = (0, 0);
+                let known = vault::list(&self.owner);
+                let found = import::passwords(v["csv"].as_str().unwrap_or(""));
+                for (url, user, password) in &found {
+                    // A password already here is never overwritten: the file may be the older one.
+                    match vault::site(url) {
+                        Some(site) if !known.iter().any(|(s, u)| *s == site && u == user) && vault::save(&self.owner, &site, user, password) => added += 1,
+                        _ => skipped += 1,
+                    }
+                }
+                let said = match (found.len(), skipped) {
+                    (0, _) => "Dosyada şifre bulunamadı".into(),
+                    (_, 0) => format!("Aktarıldı: {added} şifre. Dosyayı şimdi sil, şifreler açık yazılı"),
+                    _ => format!("Aktarıldı: {added} şifre, {skipped} atlandı. Dosyayı şimdi sil, şifreler açık yazılı"),
                 };
                 let _ = ui.evaluate_script(&format!("importDone({})", json!(said)));
             }
@@ -1254,6 +1583,12 @@ fn main() {
         .with_inner_size(LogicalSize::new(1200.0, 800.0))
         .build(&event_loop)
         .expect("window");
+    // Left to itself Windows cascades new windows off to a side.
+    if let Some(screen) = window.current_monitor() {
+        let (at, all, own) = (screen.position(), screen.size(), window.outer_size());
+        let middle = |from: i32, room: u32, len: u32| from + (room as i32 - len as i32).max(0) / 2;
+        window.set_outer_position(tao::dpi::PhysicalPosition::new(middle(at.x, all.width, own.width), middle(at.y, all.height, own.height)));
+    }
 
     ext::quit_with_the_window(&dir.join("extensions")); // before the engine reads them
 
@@ -1316,11 +1651,12 @@ fn main() {
         platform::clear_browsing_data(&ui, &["cookies"]);
     }
 
-    let engine = Engine { window: Rc::new(window), proxy, ctx: Rc::new(RefCell::new(ctx)), guard: Guard::default(), ask_download: Default::default(), safe_browsing: Default::default() };
+    let engine = Engine { window: Rc::new(window), proxy, ctx: Rc::new(RefCell::new(ctx)), guard: Guard::default(), ask_download: Default::default(), download_dir: Default::default(), safe_browsing: Default::default() };
     // The opening screen is the toolbar page shown over the whole window until the first page is there.
-    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), active: 0, private: false, other: 0, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, opening: true, closed: Vec::new(), start, own_focus: Instant::now(), ext_dir: dir.join("extensions"), #[cfg(windows)] owner };
+    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), last: Vec::new(), unlocked: None, active: 0, private: false, other: 0, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, panel: None, opening: true, closed: Vec::new(), start, own_focus: Instant::now(), ext_dir: dir.join("extensions"), #[cfg(windows)] owner };
     app.apply_settings();
     app.restore_groups();
+    app.restore_pinned();
     let mut weigh_at = Instant::now() + WEIGH_EVERY;
     layout(&app.engine.window, &ui, &app.tabs, app.drop);
 
@@ -1354,12 +1690,17 @@ fn main() {
             }
         }
 
+        if app.unlocked.is_some_and(|at| Instant::now() >= at) {
+            app.unlocked = None;
+            let _ = ui.evaluate_script("passwordsLocked()");
+        }
+
         // Sleeping tabs: drop the webview of tabs idle too long, keep url and title.
         let limit = app.store.settings.sleep_minutes * 60;
         let mut changed = false;
         // The page that opened the window on screen stays awake: that window may still answer it.
         let waiting = app.current().and_then(|t| t.opener);
-        for t in app.tabs.iter_mut().filter(|t| t.id != app.active && !t.private && Some(t.id) != waiting) {
+        for t in app.tabs.iter_mut().filter(|t| t.id != app.active && !t.private && !t.audible && Some(t.id) != waiting) {
             if limit > 0 && t.view.is_some() && t.last_active.elapsed() > Duration::from_secs(limit) {
                 t.view = None;
                 changed = true;
@@ -1370,6 +1711,9 @@ fn main() {
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => {
                 layout(&app.engine.window, &ui, &app.tabs, app.drop);
+                if let Some(p) = &app.panel {
+                    let _ = p.set_bounds(content_bounds(&app.engine.window));
+                }
             }
             Event::UserEvent(Msg::Url(id, u)) => {
                 if let Some(t) = app.tabs.iter_mut().find(|t| t.id == id) {
@@ -1378,6 +1722,14 @@ fn main() {
                         t.icon.clear();
                     }
                     t.url = u;
+                    changed = true;
+                }
+            }
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Audio(id, on)) => {
+                if let Some(t) = app.tabs.iter_mut().find(|t| t.id == id) {
+                    t.audible = on;
+                    t.last_active = Instant::now();
                     changed = true;
                 }
             }
@@ -1446,6 +1798,14 @@ fn main() {
                 app.open_tab(Some(url));
                 app.engine.window.set_minimized(false);
                 app.engine.window.set_focus();
+                changed = true;
+            }
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Panel(url)) => {
+                for v in app.tabs.iter().filter_map(|t| t.view.as_ref()) {
+                    let _ = v.set_visible(false);
+                }
+                app.panel = Some(make_view(&app.engine, new_id(), &url, false, app.store.settings.zoom, None));
                 changed = true;
             }
             #[cfg(windows)]
@@ -1520,18 +1880,28 @@ fn main() {
                     shape(&app.engine.window, &ui, app.drop);
                 }
                 // Suggestions and panels answer on their own; redrawing on every keystroke is wasted work.
-                changed = !matches!(v["cmd"].as_str(), Some("suggest" | "downloads" | "drop" | "traces" | "pw_list" | "pw_show" | "pw_copy" | "pw_edit" | "pw_save" | "pw_del" | "default_browser" | "import_list" | "ext_search" | "ext_add" | "ext_list" | "ext_toggle" | "ext_remove"));
+                changed = !matches!(v["cmd"].as_str(), Some("suggest" | "downloads" | "drop" | "traces" | "pw_list" | "pw_open" | "pw_export" | "import_passwords" | "pw_show" | "pw_copy" | "pw_edit" | "pw_save" | "pw_del" | "default_browser" | "import_list" | "ext_search" | "ext_add" | "ext_list" | "ext_toggle" | "ext_remove"));
             }
             _ => {}
         }
 
         if *flow != ControlFlow::Exit {
-            let next = app.tabs.iter().filter_map(|t| t.ready_at).chain(app.whiten_at).chain([weigh_at]).min();
+            let next = app.tabs.iter().filter_map(|t| t.ready_at).chain(app.whiten_at).chain(app.unlocked).chain([weigh_at]).min();
             *flow = ControlFlow::WaitUntil(next.unwrap_or(weigh_at));
         }
 
+        // The owner's page was opened or left: the bar goes or comes back.
+        let on = app.panel.is_some();
+        if on != PANEL.swap(on, Ordering::Relaxed) {
+            layout(&app.engine.window, &ui, &app.tabs, app.drop);
+            if let Some(p) = &app.panel {
+                let _ = p.set_bounds(content_bounds(&app.engine.window));
+            }
+            changed = true;
+        }
         if changed {
             app.keep_groups();
+            app.keep_tabs();
             let _ = ui.evaluate_script(&format!("setState({})", app.state()));
         }
     });
@@ -1540,6 +1910,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{normalize, search_query};
+
+    #[test]
+    fn downloads_do_not_overwrite() {
+        let dir = std::env::temp_dir().join(format!("wisp-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(super::free_name(&dir, "a.txt"), dir.join("a.txt"));
+        std::fs::write(dir.join("a.txt"), "").unwrap();
+        std::fs::write(dir.join("a (1).txt"), "").unwrap();
+        assert_eq!(super::free_name(&dir, "a.txt"), dir.join("a (2).txt"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn shows_query_not_url() {

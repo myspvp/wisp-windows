@@ -44,6 +44,14 @@
   .tab.priv { outline:1px dashed var(--dim); outline-offset:-1px; }
   .tab.gone { max-width:0; min-width:0; padding-left:0; padding-right:0; opacity:0; }
   .tab .t { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tab .pic { display:none; }
+  .tab .spk { display:none; flex:0 0 20px; height:20px; border-radius:6px; color:var(--dim); }
+  .tab .spk:hover { background:var(--knob); color:var(--text); }
+  .tab .spk svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; vertical-align:middle; }
+  .tab.loud .spk { display:block; }
+  .tab.pinned { flex:0 0 44px; width:44px; justify-content:center; padding:0 0 4px; }
+  .tab.pinned .t, .tab.pinned .mb, .tab.pinned .x, .tab.pinned.loud .pic { display:none; }
+  .tab.pinned .pic { display:flex; }
   .tab .mb { font-size:11px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
   .x { flex:0 0 18px; height:18px; line-height:16px; border-radius:6px; color:var(--dim); transition:background .15s, color .15s, opacity .15s; }
   .x:hover { background:var(--knob); color:var(--text); }
@@ -61,7 +69,6 @@
   .chip b { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
   .chip small { color:var(--dim); font-variant-numeric:tabular-nums; }
   .folder { flex:0 0 16px; width:16px; height:16px; fill:color-mix(in srgb, var(--tint, transparent) 30%, transparent); stroke:var(--tint, currentColor); stroke-width:1.3; stroke-linejoin:round; }
-  #folder { margin-left:auto; }
   #folder .folder { display:block; margin:auto; }
   .glist { max-height:calc(100vh - 230px); overflow-y:auto; }
   .glist .item .sub { flex:0 0 auto; }
@@ -120,12 +127,22 @@
   .level input[type=number]::-webkit-inner-spin-button { display:none; }
 
   #drop { display:none; position:fixed; bottom:var(--space); overflow:hidden; background:var(--bar); border-radius:14px; transition:height .22s var(--ease); }
+  /* Going in or out of private mode: the whole window for a moment. */
+  #drop.curtain { top:0 !important; bottom:0 !important; left:0; right:0; height:auto !important; border-radius:0; z-index:8; background:var(--bg); transition:none; }
+  .curtain #inner { background:radial-gradient(circle at 50% 50%, var(--bar), var(--bg) 70%); }
+  .curtain #inner { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; font-size:22px; font-weight:600; }
+  .curtain.priv #inner { background:#000; color:#fff; }
+  .curtain svg { width:120px; height:120px; }
+  .curtain svg:not(:has([fill])) { fill:none; stroke:currentColor; stroke-width:1.2; stroke-linecap:round; }
+  #more.on { background:color-mix(in srgb, var(--purple) 28%, transparent); color:var(--purple); }
+  body.panel #bar { display:none; }
   #drop.drawer { left:8px; right:8px; border-radius:14px 14px 0 0; border-bottom:1px solid var(--line); }
   #drop.under { top:36px; bottom:auto; }
+  #inner > .tools:only-child { margin:0; padding:4px; }
   body.top #drop:not(.under) { top:calc(36px + var(--barh)); bottom:auto; }
   body.top #drop.side { top:calc(36px + var(--space)); bottom:0; }
   body.top #drop.drawer { border-radius:0 0 14px 14px; border-bottom:none; border-top:1px solid var(--line); }
-  .drawer #inner { display:flex; flex-direction:column; }
+  .drawer #inner { display:flex; }
   .pop #inner { padding:6px; }
   .dl { padding:8px; margin-bottom:6px; border:1px solid var(--line); border-radius:12px; }
   .dltop, .dlsites { display:flex; align-items:center; gap:6px; }
@@ -137,19 +154,54 @@
   .dlsites[hidden] { display:none; }
   .dl .act { font-size:12px; white-space:nowrap; }
   #ext { height:28px; }
-  #look { height:28px; }
-  #ext svg, #look svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.2; stroke-linejoin:round; stroke-linecap:round; }
+  #look, #mine { height:28px; }
+  #ext svg, #look svg, #mine svg { width:15px; height:15px; fill:none; stroke:currentColor; stroke-width:1.2; stroke-linejoin:round; stroke-linecap:round; }
+  #more svg { width:16px; height:16px; display:block; margin:auto; fill:none; stroke:currentColor; stroke-width:2.4; stroke-linecap:round; }
   .side .card { margin-bottom:12px; }
+  .colour .head { display:flex; align-items:center; gap:10px; width:100%; height:38px; padding:0 8px; border-radius:9px; }
+  .colour .head span { flex:1; text-align:left; }
+  .colour .head small { color:var(--dim); font-family:Consolas, monospace; }
+  .colour .head i { width:44px; height:26px; border-radius:8px; border:2px solid var(--text); }
+  .colour .body { display:none; padding:4px 8px 12px; }
+  .colour.open .body { display:block; }
+  .square { position:relative; height:130px; border-radius:10px; border:1px solid var(--dim); cursor:crosshair; touch-action:none;
+            background:linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, var(--hue)); }
+  .square b { position:absolute; width:16px; height:16px; margin:-9px 0 0 -9px; border-radius:50%; border:2px solid #fff; box-shadow:0 0 0 1px #000; pointer-events:none; }
+  .hue { appearance:none; width:100%; height:14px; margin:10px 0; border-radius:7px; background:linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+  .hue::-webkit-slider-thumb { appearance:none; width:18px; height:18px; border-radius:50%; background:#fff; border:2px solid #000; cursor:pointer; }
+  .swatches { display:grid; grid-template-columns:repeat(6, 1fr); gap:6px; margin-bottom:10px; }
+  .swatches button { height:24px; border-radius:7px; border:1px solid var(--dim); }
+  .body .fld { width:100%; box-sizing:border-box; user-select:text; }
+  .keep { display:flex; gap:8px; padding:8px; }
+  .keep .fld { flex:1; min-width:0; user-select:text; }
+  .keep .act { white-space:nowrap; }
+  .saved:empty { display:none; }
+  .side .saved.looks { padding-top:2px; row-gap:10px; }
+  .saved .mine { position:relative; display:flex; }
+  .saved .mine > button:first-child { flex:1; min-width:0; }
+  .saved .mine span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .saved .drop-theme { position:absolute; top:-6px; right:-6px; width:18px; height:18px; border-radius:50%; background:var(--line); line-height:16px; }
   .looks { display:grid; grid-template-columns:1fr 1fr; gap:8px; padding:6px 8px; }
   .looks button { display:flex; align-items:center; gap:8px; height:36px; padding:0 8px; border:1px solid var(--line); border-radius:10px; }
   .looks button.on, .dots button.on { box-shadow:0 0 0 2px var(--accent); }
   .looks i { flex:0 0 22px; height:22px; border-radius:6px; border:1px solid var(--line); }
   .dots { display:flex; gap:10px; padding:6px 8px 4px; }
   .dots button { width:24px; height:24px; border-radius:50%; background:var(--tint); }
-  .site.pw .act { opacity:1; }
   /* The mark is white on black: the black drops out on dark themes, and turns over on the light one. */
   #mark16, #logo { mix-blend-mode:screen; }
   :root[data-theme=light] :is(#mark16, #logo) { filter:invert(1); mix-blend-mode:multiply; }
+  .view:has([data-list=passwords]) { max-width:720px; margin:0; }
+  .pwsite { margin-bottom:6px; background:var(--card); border:1px solid var(--line); border-radius:12px; overflow:hidden; }
+  .pwhead { display:flex; align-items:center; gap:10px; width:100%; height:46px; padding:0 14px 0 10px; text-align:left; }
+  .pwhead:hover { background:var(--raise); }
+  .pwhead b { font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pwhead .count { flex:1; color:var(--dim); }
+  .pwhead .turn { color:var(--dim); font-size:18px; transition:transform .18s var(--ease); }
+  .pwsite.open .turn { transform:rotate(90deg); }
+  .letter { flex:0 0 28px; height:28px; line-height:28px; border-radius:9px; text-align:center; font-style:normal; font-weight:700; background:hsl(var(--hue) 45% 28%); color:#fff; }
+  .pwuser { display:flex; align-items:center; gap:6px; margin-left:23px; padding:6px 10px 6px 18px; border-left:1px solid var(--line); }
+  .pwuser:last-child { margin-bottom:8px; }
+  .pwuser > span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; user-select:text; }
   .pwform { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin:0 0 10px 14px; padding-left:8px; border-left:1px solid var(--line); }
   .pwform .fld { flex:1 1 180px; width:auto; user-select:text; }
   #drop.side { top:36px; bottom:var(--space); right:0; background:var(--side); border-left:1px solid var(--line); border-radius:0; transition:width .22s var(--ease); }
@@ -171,11 +223,19 @@
   .xrate { display:block; font-size:11px; color:var(--yellow); }
   .xmsg { padding:4px 4px 0; font-size:12px; color:var(--dim); }
   .xmsg.bad { color:var(--red); }
-  .nav { display:flex; gap:28px; padding:14px 22px 0; position:relative; border-bottom:1px solid var(--line); }
-  .nav button { padding-bottom:10px; font-size:17px; font-weight:600; color:var(--dim); transition:color .15s; }
-  .nav button:hover, .nav button.on { color:var(--text); }
-  #mark { position:absolute; bottom:-1px; height:3px; border-radius:2px; background:var(--accent); transition:left .25s var(--ease), width .25s var(--ease); }
-  .body { flex:1; min-height:0; overflow-y:auto; padding:14px 22px; }
+  .nav { display:flex; flex-direction:column; flex:0 0 178px; gap:4px; padding:12px 10px; border-right:1px solid var(--line); overflow-y:auto; }
+  .nav button { display:flex; align-items:center; gap:11px; flex:0 0 38px; padding:0 12px; border-radius:10px; font-size:14px; font-weight:600; color:var(--dim); text-align:left; transition:color .15s, background .15s; }
+  .nav button:hover { color:var(--text); background:var(--hover); }
+  .nav button.on { color:var(--text); background:var(--raise); }
+  .nav svg { width:17px; height:17px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .nav button.on svg { stroke:var(--tint); }
+  .body { flex:1; min-width:0; min-height:0; overflow-y:auto; padding:16px 24px 20px; }
+  .view { max-width:1040px; margin:0 auto; }
+  .vtitle { margin:0 0 14px; font-size:19px; font-weight:700; }
+  .drawer .item { height:40px; margin-bottom:4px; padding:0 12px; background:var(--card); border:1px solid var(--line); border-radius:11px; }
+  .drawer .item:hover { background:var(--raise); }
+  .drawer .label { padding:0 4px 8px; font-size:13px; font-weight:600; }
+  .drawer .view > .note, .drawer [data-list] > .note { padding:36px 16px; text-align:center; border:1px dashed var(--line); border-radius:14px; }
   ::-webkit-scrollbar { width:6px; }
   ::-webkit-scrollbar-thumb { background:var(--knob); border-radius:3px; }
   .view { animation:view .25s var(--ease); }
@@ -197,9 +257,18 @@
   .ico { display:inline-flex; flex:0 0 16px; width:16px; height:16px; }
   .ico svg { width:16px; height:16px; fill:none; stroke:var(--dim); stroke-width:1.2; }
   .note { padding:2px 8px 8px; line-height:18px; color:var(--dim); }
-  .cards { columns:320px; column-gap:12px; }
-  .card { break-inside:avoid; margin-bottom:12px; padding:6px 6px 8px; background:var(--card); border-radius:14px; border-top:2px solid var(--tint); }
-  .head { padding:4px 8px 2px; font-size:13px; font-weight:600; color:var(--tint); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:14px; align-items:start; }
+  .card { margin-bottom:12px; padding:8px 8px 10px; background:var(--card); border:1px solid var(--line); border-radius:16px; }
+  .cards .card { margin:0; }
+  .head { display:flex; align-items:center; gap:8px; padding:6px 8px 8px; font-size:14px; font-weight:700; }
+  .card > .head::before { content:''; width:8px; height:8px; border-radius:50%; background:var(--tint); }
+  .view:has(.setlist) { max-width:720px; margin:0; }
+  .cards.setlist { grid-template-columns:1fr; }
+  .opt > span:first-child { display:flex; align-items:center; gap:10px; }
+  .mi { display:flex; align-items:center; gap:10px; width:100%; height:34px; padding:0 10px; border-radius:8px; text-align:left; }
+  .mi:hover { background:var(--raise); }
+  .mi svg { width:16px; height:16px; flex:none; fill:none; stroke:var(--dim); stroke-width:1.2; }
+  .cards .opt + .opt { border-top:1px solid var(--line); }
   .opt { display:flex; align-items:center; justify-content:space-between; gap:12px; height:38px; padding:0 8px; }
   .opt select, .fld { height:30px; padding:0 10px; background:var(--bg); border:1px solid var(--line); border-radius:9px; outline:none; }
   .opt input[type=checkbox] { appearance:none; position:relative; flex:0 0 34px; width:34px; height:20px; border-radius:10px; background:var(--knob); cursor:pointer; transition:background .18s; }
@@ -246,12 +315,20 @@
 <div id="strip">
   <span id="name"><img id="mark16" alt="">Wisp<span id="mode"></span></span>
     <div id="tray">
+      <button class="ib" id="more" title="Menü">
+        <svg viewBox="0 0 16 16"><path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </button>
+      <div hidden>
       <button class="ib" id="look" title="Kişiselleştirme">
         <svg viewBox="0 0 16 16"><path d="M14 2L7.5 8.5M7.800 6.200l2 2M6.500 8.500c-1.800 0-2.800 1.200-3 2.700-.100.900-.700 1.600-1.500 2 1 .600 2.200.800 3.200.800 2 0 3.500-1.300 3.500-3.200z"/></svg>
       </button>
       <button class="ib" id="ext" title="Eklentiler">
         <svg viewBox="0 0 16 16"><path d="M6.500 3a1.500 1.500 0 0 1 3 0h3v3.500a1.500 1.500 0 0 1 0 3V13H9a1.500 1.500 0 0 0-3 0H3.500V9.500a1.500 1.500 0 0 0 0-3V3z"/></svg>
       </button>
+      <button class="ib" id="mine" hidden>
+        <svg viewBox="0 0 16 16"><path d="M2 4.500h6.500M12.500 4.500H14M2 11.500h1.500M7.500 11.500H14"/><circle cx="10.500" cy="4.500" r="1.800"/><circle cx="5.500" cy="11.500" r="1.800"/></svg>
+      </button>
+      </div>
       <button class="ib" id="incog" title="Gizli Mod">{{INCOGNITO}}</button>
       <button class="ib" id="vol">
         <svg viewBox="0 0 16 16"><path d="M2 6h2.5L8 3v10l-3.500-3H2z"/><path class="wave" d="M10.500 5.500a3.500 3.500 0 0 1 0 5M12.500 3.500a6.300 6.300 0 0 1 0 9"/><path class="off" d="M10.500 6l4 4M14.500 6l-4 4"/></svg>
@@ -311,7 +388,9 @@
     d.onclick = () => send({ cmd: 'switch', id });
     d.dataset.id = id;
     draggable(d, id);
-    d.append(el('span', 't'), el('span', 'mb'), x, el('i', 'w'));
+    const spk = press('spk', '', (e) => { e.stopPropagation(); send({ cmd: 'mute', id }); });
+    d.oncontextmenu = (e) => { e.preventDefault(); tabMenu(id, d); };
+    d.append(el('span', 'pic'), el('span', 't'), el('span', 'mb'), spk, x, el('i', 'w'));
     tabsEl.append(d); d.offsetWidth; d.classList.remove('gone');
     tabEls.set(id, d);
   }
@@ -321,6 +400,16 @@
     d.classList.toggle('active', t.id === S.active);
     d.classList.toggle('priv', t.private);
     d.querySelector('.t').textContent = t.title || (t.private ? 'Gizli Sekme' : 'Yeni Sekme');
+    d.classList.toggle('pinned', !!t.pinned);
+    d.classList.toggle('loud', !!(t.loud || t.muted));
+    d.title = t.pinned ? d.querySelector('.t').textContent : '';
+    const pic = d.querySelector('.pic');
+    if (pic.dataset.src !== t.icon) { pic.dataset.src = t.icon; pic.replaceChildren(favicon(t.icon)); }
+    const spk = d.querySelector('.spk');
+    if (spk.dataset.muted !== String(!!t.muted)) {
+      spk.dataset.muted = String(!!t.muted); spk.title = t.muted ? 'Sesi Aç' : 'Sesi Kapat';
+      spk.innerHTML = '<svg viewBox="0 0 16 16"><path d="M2 6h2.500L8 3v10l-3.500-3H2z"/><path d="' + (t.muted ? 'M10.500 6l4 4M14.500 6l-4 4' : 'M10.500 5.500a3.500 3.500 0 0 1 0 5') + '"/></svg>';
+    }
     const mb = t.sleeping ? 0 : W.tabs[t.id] || 0;
     d.querySelector('.mb').textContent = t.sleeping ? 'uyuyor' : mb ? mb + ' MB' : '';
     const line = d.querySelector('.w');
@@ -328,11 +417,15 @@
     line.style.backgroundColor = tone(mb);
     d.querySelector('.mb').style.color = mb ? tone(mb) : '';
   }
+  function tabMenu(id, node) {
+    const t = S.tabs.find(t => t.id === id);
+    if (!t || t.private) return;
+    openDrop('tabmenu', 'pop', placeAt(node, 200), d => d.append(press('mi', t.pinned ? 'Sabitlemeyi Kaldır' : 'Sabitle', () => { closeDrop(); send({ cmd: 'pin', id }); })));
+  }
   function setWeights(w) {
     W = w;
     S.tabs.forEach(paintTab);
     $('total').replaceChildren('Toplam ', el('b', '', w.total + ' MB'));
-    alignFolder();
     if (kind === 'group' && !drag) paintGroup();
   }
 
@@ -344,9 +437,17 @@
     applyLook(s.settings);
     document.body.classList.toggle('still', !s.settings.animations);
     document.body.classList.toggle('private', s.private);
+    if (!s.private) skin = ['--bar', '--bg', '--text'].map(v => v + ':' + getComputedStyle(document.documentElement).getPropertyValue(v)).join(';');
     $('incog').classList.toggle('on', s.private);
+    $('mine').hidden = !s.personal; $('mine').title = s.personal || '';
     $('mode').textContent = s.private ? ' · Gizli Mod' : '';
-    if (switched) { closeDrop(); urlEl.blur(); tabsEl.replaceChildren(); tabEls.clear(); }
+    if (switched) { closeDrop(); urlEl.blur(); tabsEl.replaceChildren(); tabEls.clear(); landed(400); }
+    // The owner's own page, a mode of its own like the private one.
+    $('more').classList.toggle('on', s.panel);
+    document.body.classList.toggle('panel', s.panel);
+    if (s.panel) $('mode').textContent = ' · ' + s.personal;
+    if (panelWas !== s.panel && panelWas !== undefined) landed(s.panel ? 500 : 300);
+    panelWas = s.panel;
     const loose = s.tabs.filter(t => !t.group);
     for (const [id, d] of tabEls) {
       if (loose.some(t => t.id === id)) continue;
@@ -365,8 +466,8 @@
     starEl.className = 'ib' + (s.bm ? ' on' : ''); starEl.innerHTML = s.bm ? '&#9733;' : '&#9734;';
     const pct = $('pct'); if (pct) pct.textContent = '%' + s.settings.zoom;
     showVolume(s.volume);
-    alignFolder();
     if (kind === 'group') paintGroup();
+    if (s.restore) { offerRestore(); if (kind === 'restore') report(); } else if (kind === 'restore') closeDrop();
     if (kind === 'drawer' && section === 'bookmarks' && JSON.stringify(s.bookmarks) !== shownBookmarks) select('bookmarks');
   }
 
@@ -374,7 +475,7 @@
   // and each size it passes through is told to Rust so the window is cut along with it.
   let kind = null, shown = false, closing = 0;
   const report = () => {
-    if (!shown) return;
+    if (!shown || dropEl.classList.contains('curtain')) return; // the curtain cuts its own circle
     const under = dropEl.classList.contains('under') || atTop(); // what it hangs from is above it
     let y = dropEl.offsetTop, h = dropEl.offsetHeight, w = dropEl.offsetWidth;
     // The window is cut with rounded corners; the side panel's are pushed out of sight.
@@ -388,10 +489,11 @@
     clearTimeout(closing);
     const fresh = kind !== name;
     kind = name; shown = true;
+    wipeRun++; dropEl.style.clipPath = ''; if (name !== 'curtain') wipeR = 0;
     dropEl.className = cls; dropEl.style.display = 'block';
     dropEl.style.left = place.left != null ? place.left + 'px' : '';
     dropEl.style.width = place.width != null ? place.width + 'px' : '';
-    inner.innerHTML = ''; inner.style.height = '';
+    inner.innerHTML = ''; inner.removeAttribute('style');
     build(inner);
     if (fresh) { dropEl.style.height = '0px'; dropEl.offsetHeight; }
     dropEl.style.height = inner.offsetHeight + 'px';
@@ -399,18 +501,74 @@
     report();
   }
   function closeDrop() {
-    if (kind === null) return;
+    if (kind === null || kind === 'curtain' || kind === 'restore' && S.restore) return; // the curtain lifts by itself, the offer waits for an answer
     kind = null;
     document.body.classList.remove('drawer-open');
     if (pwOpen) { pwOpen = null; drawPasswords(); } // no password stays in the hidden box
     dropEl.style[dropEl.classList.contains('side') ? 'width' : 'height'] = '0px';
-    closing = setTimeout(() => { shown = false; dropEl.style.display = 'none'; send({ cmd: 'drop', open: false }); }, S.settings.animations ? 240 : 0);
+    closing = setTimeout(() => { shown = false; dropEl.style.display = 'none'; send({ cmd: 'drop', open: false }); offerRestore(); }, S.settings.animations ? 240 : 0);
   }
+  // Last time's tabs, offered under the title strip until answered. Another box may cover it; it comes back.
+  function offerRestore() {
+    if (kind !== null || $('splash') || !S.restore) return;
+    const width = Math.min(440, innerWidth - 16);
+    openDrop('restore', 'pop under', { left: (innerWidth - width) / 2, width }, d => {
+      const line = el('div', 'tools');
+      const answer = yes => () => { closeDrop(); S.restore = 0; send({ cmd: 'restore', yes }); };
+      line.append(el('span', 'note', 'Son açık sekmeler (' + S.restore + ') geri yüklensin mi?'), press('act main', 'Geri Yükle', answer(true)), press('act', 'Hayır', answer(false)));
+      d.append(line);
+    });
+  }
+  // The curtain is a circle around the button that was pressed. The page under this one is another window,
+  // so the window is cut to the same circle at every step and the page shows outside it.
+  let wipeRun = 0, wipeAt = [0, 0], wipeR = 0;
+  function wipe(to, done) {
+    const run = ++wipeRun, from = wipeR, start = performance.now(), [x, y] = wipeAt;
+    const step = now => {
+      if (run !== wipeRun) return;
+      const t = Math.min(1, Math.max(0, now - start) / 420), ease = t < .5 ? 4 * t * t * t : 1 - (2 - 2 * t) ** 3 / 2;
+      wipeR = from + (to - from) * ease;
+      dropEl.style.clipPath = `circle(${wipeR}px at ${x}px ${y}px)`;
+      if (wipeR >= 1) send({ cmd: 'drop', open: true, round: true, x: x - wipeR, y: y - wipeR, w: 2 * wipeR, h: 2 * wipeR });
+      if (t < 1) requestAnimationFrame(step); else if (done) done();
+    };
+    step(start);
+  }
+  let lifting = 0, panelWas, skin = ''; // skin: the colours of normal mode
+  function curtain(on, [name, mark], from, full) {
+    openDrop('curtain', on ? 'curtain priv' : 'curtain', {}, d => {
+      d.innerHTML = mark + '<b></b>';
+      d.querySelector('b').textContent = name;
+      // Leaving private mode the page is still black, so the curtain already wears the colours it goes back to.
+      if (!on) d.style.cssText = skin + ';color:var(--text)';
+    });
+    const at = from.getBoundingClientRect();
+    wipeAt = [at.left + at.width / 2, at.top + at.height / 2];
+    wipe(Math.hypot(Math.max(wipeAt[0], innerWidth - wipeAt[0]), Math.max(wipeAt[1], innerHeight - wipeAt[1])), full);
+  }
+  // The mode changes only once the whole window is covered, so the circle always grows over the old screen
+  // and shrinks off the new one.
+  function leap(dark, face, from, go) {
+    if (kind === 'curtain') return;
+    if (!S.settings.animations) { closeDrop(); return go(); }
+    curtain(dark, face, from, () => { go(); lifting = setTimeout(lift, 8000); });
+  }
+  // The new mode is there: lift once it has had time to paint.
+  function landed(wait) {
+    if (kind !== 'curtain') return;
+    clearTimeout(lifting); lifting = setTimeout(lift, wait);
+  }
+  function lift() {
+    if (kind !== 'curtain') return;
+    kind = null;
+    wipe(0, () => { shown = false; dropEl.style.display = 'none'; dropEl.style.clipPath = ''; send({ cmd: 'drop', open: false }); });
+  }
+  const goPrivate = () => leap(!S.private, [S.private ? 'Normal Mod' : 'Gizli Mod', $('incog').innerHTML], $('incog'), () => send({ cmd: 'private' }));
   // Capture phase: a row may rebuild the box, after which its target no longer looks like part of it.
   document.addEventListener('mousedown', e => { if (!e.target.closest('#drop, button, input, select')) closeDrop(); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrop(); });
   let lastWidth = innerWidth;
-  addEventListener('resize', () => { if (innerWidth !== lastWidth) closeDrop(); else report(); lastWidth = innerWidth; });
+  addEventListener('resize', () => { if (innerWidth !== lastWidth) { if (kind === 'restore') kind = null, offerRestore(); else closeDrop(); } else report(); lastWidth = innerWidth; });
 
   // Our title strip stands in for the Windows one: drag to move, double click to enlarge, top edge to resize.
   $('strip').addEventListener('mousedown', e => {
@@ -431,7 +589,7 @@
     dropEl.className = 'side'; dropEl.style.display = 'block'; dropEl.style.left = ''; dropEl.style.height = '';
     dropEl.style.width = '0px'; dropEl.offsetWidth; dropEl.style.width = '360px';
     document.body.classList.remove('drawer-open');
-    inner.innerHTML = ''; inner.style.height = '';
+    inner.innerHTML = ''; inner.removeAttribute('style');
   }
   function openExtensions() {
     if (kind === 'ext') return closeDrop();
@@ -500,6 +658,18 @@
   function extFailed(id, why) { adding.delete(id); xError = 'Eklenemedi: ' + why; paintExtensions(); }
   function extChanged() { send({ cmd: 'ext_list' }); }
   $('ext').onclick = openExtensions;
+  $('more').onclick = () => {
+    if (kind === 'menu') return closeDrop();
+    const at = $('more').getBoundingClientRect();
+    openDrop('menu', 'pop under', { left: Math.min(innerWidth - 228, at.left), width: 220 }, d => {
+      const item = (from, label) => {
+        const b = press('mi', '', () => { closeDrop(); $(from).click(); });
+        b.append($(from).querySelector('svg').cloneNode(true), el('span', '', label)); d.append(b);
+      };
+      item('look', 'Kişiselleştirme'); item('ext', 'Eklentiler');
+      if (S.personal) item('mine', S.panel ? 'Wisp’e Dön' : S.personal);
+    });
+  };
 
   // Cards of settings, for the drawer's Ayarlar and the personalising panel.
   function form(box) {
@@ -524,15 +694,84 @@
     return { group, set, opt, pick, toggle, row };
   }
 
+  // Colours are sent while the pointer is still moving, a few times a second at most.
+  let waiting = null, sent = 0;
+  function live(key, value) {
+    waiting = { ...waiting, [key]: value };
+    if (sent) return;
+    sent = setTimeout(() => { sent = 0; send({ cmd: 'settings', values: waiting }); waiting = null; }, 40);
+  }
+  const toHsv = (hex) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255), max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+    const h = !d ? 0 : max === r ? ((g - b) / d + 6) % 6 : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    return [h * 60, max ? d / max : 0, max];
+  };
+  const toHex = (h, s, v) => '#' + [5, 3, 1].map(n => {
+    const k = (n + h / 60) % 6;
+    return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))).toString(16).padStart(2, '0');
+  }).join('');
+  const SWATCHES = ['#000000', '#1c1c1f', '#ffffff', '#ff5c5c', '#ff9f5c', '#ffd166', '#5fd97a', '#38d6c4', '#6ea8ff', '#b79cff', '#ff8fd0', '#0a0f1e'];
+  // A colour row that opens into its own picker: the square, the hue bar, the code and ready colours.
+  function picker(label, key) {
+    const box = el('div', 'colour'), head = press('head', '', () => box.classList.toggle('open'));
+    const chip = el('i'), code = el('small');
+    head.append(el('span', '', label), code, chip);
+    const body = el('div', 'body'), square = el('div', 'square'), knob = el('b'), hue = el('input', 'hue'), hex = el('input', 'fld'), row = el('div', 'swatches');
+    square.append(knob); hue.type = 'range'; hue.min = 0; hue.max = 359; hex.maxLength = 7; hex.spellcheck = false;
+    let h = 0, s = 0, v = 0, mine = '';
+    const draw = (value) => {
+      chip.style.background = value; code.textContent = value; hex.value = value;
+      square.style.setProperty('--hue', 'hsl(' + h + ' 100% 50%)');
+      knob.style.left = s * 100 + '%'; knob.style.top = (1 - v) * 100 + '%'; knob.style.background = value;
+      hue.value = h;
+    };
+    const chose = (value) => { mine = value; draw(value); live(key, value); };
+    const at = (e) => {
+      const r = square.getBoundingClientRect();
+      s = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)); v = 1 - Math.min(1, Math.max(0, (e.clientY - r.top) / r.height));
+      chose(toHex(h, s, v));
+    };
+    square.onpointerdown = e => { square.setPointerCapture(e.pointerId); at(e); };
+    square.onpointermove = e => { if (square.hasPointerCapture(e.pointerId)) at(e); };
+    hue.oninput = () => { h = +hue.value; if (s < .05) s = 1; if (v < .05) v = 1; chose(toHex(h, s, v)); };
+    hex.oninput = () => { const t = '#' + hex.value.replace('#', '').toLowerCase(); if (/^#[0-9a-f]{6}$/.test(t)) { [h, s, v] = toHsv(t); chose(t); } };
+    for (const c of SWATCHES) { const b = press('', '', () => { [h, s, v] = toHsv(c); chose(c); }); b.style.background = c; b.title = c; row.append(b); }
+    body.append(square, hue, row, hex);
+    box.append(head, body);
+    box.dataset.colour = key;
+    // Takes the stored colour, except while it is only our own choice coming back (hue is lost in black).
+    box.sync = (L) => {
+      let value = L[key] || L.shown.accent || '#b79cff';
+      // While no colour is chosen the new tab page has the theme's own.
+      if (key === 'bg_color' && value === '#0b0b0b') value = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+      if (value === mine || square.matches(':active') || hue.matches(':active')) return;
+      mine = value; [h, s, v] = toHsv(value); draw(value);
+    };
+    return box;
+  }
+  function paintThemes(box, L) {
+    box.replaceChildren(...L.themes.map(t => {
+      const [name, bg, bar, text] = t, wrap = el('div', 'mine');
+      const b = press('', '', () => send({ cmd: 'settings', values: { theme: 'custom', theme_bg: bg, theme_bar: bar, theme_text: text } }));
+      const dot = el('i'); dot.style.background = 'linear-gradient(135deg,' + bg + ' 50%,' + bar + ' 50%)'; dot.style.borderColor = text;
+      b.append(dot, el('span', '', name));
+      b.classList.toggle('on', L.theme === 'custom' && L.theme_bg === bg && L.theme_bar === bar && L.theme_text === text);
+      const x = press('drop-theme', '×', () => send({ cmd: 'settings', values: { themes: L.themes.filter(o => o !== t) } })); x.title = 'Sil';
+      wrap.append(b, x); return wrap;
+    }));
+  }
+
   // Personalising: the looks of Wisp's own bars and new tab page; sites keep theirs.
-  const THEMES = [['black', 'Siyah', '#171717'], ['gray', 'Koyu Gri', '#37373d'], ['night', 'Gece Mavisi', '#222c49'], ['light', 'Açık', '#fbfbfd']];
+  const THEMES = [['black', 'Siyah', '#171717'], ['gray', 'Koyu Gri', '#37373d'], ['night', 'Gece Mavisi', '#222c49'], ['light', 'Açık', '#fbfbfd'], ['custom', 'Kendi Temam', 'linear-gradient(135deg,#ff8fd0,#6ea8ff)']];
   const ACCENTS = [['', 'Temanın Rengi'], ['#b79cff', 'Mor'], ['#6ea8ff', 'Mavi'], ['#5fd97a', 'Yeşil'], ['#ff9f5c', 'Turuncu'], ['#ff8fd0', 'Pembe']];
   function applyLook(L) {
     const root = document.documentElement, was = document.body.className;
     root.dataset.theme = L.theme;
     root.classList.toggle('sharp', !!L.sharp);
     root.classList.toggle('accented', !!L.accent);
-    if (L.accent) root.style.setProperty('--accent', L.accent); else root.style.removeProperty('--accent');
+    if (L.accent) root.style.setProperty('--accent', L.shown.accent); else root.style.removeProperty('--accent');
+    root.classList.toggle('bright', L.shown.bright);
+    root.style.setProperty('--cbg', L.shown.bg); root.style.setProperty('--cbar', L.shown.bar); root.style.setProperty('--ctext', L.shown.text);
     for (const [name, on] of [['top', L.bar_top], ['small', L.bar_size === 'small'], ['big', L.bar_size === 'big'], ['nomb', L.tab_mb === false]]) document.body.classList.toggle(name, !!on);
     BAR = { small: 88, big: 112 }[L.bar_size] || 100;
     markLook(L);
@@ -544,9 +783,12 @@
     if (kind !== 'look') return;
     inner.querySelectorAll('[data-theme-pick]').forEach(b => b.classList.toggle('on', b.dataset.themePick === L.theme));
     inner.querySelectorAll('[data-accent]').forEach(b => b.classList.toggle('on', b.dataset.accent === L.accent));
-    // While no colour is chosen the new tab page has the theme's own.
-    const color = inner.querySelector('.bgpick');
-    if (color) color.value = L.bg_color === '#0b0b0b' ? getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() : L.bg_color;
+    const custom = L.theme === 'custom';
+    inner.querySelectorAll('[data-custom]').forEach(e => e.style.display = custom ? '' : 'none');
+    inner.querySelectorAll('[data-plain]').forEach(e => e.style.display = custom ? 'none' : '');
+    inner.querySelectorAll('[data-colour]').forEach(c => c.sync(L));
+    const saved = inner.querySelector('.saved');
+    if (saved) paintThemes(saved, L);
   }
   $('look').onclick = () => {
     if (kind === 'look') return closeDrop();
@@ -559,23 +801,40 @@
       b.dataset.themePick = key; b.append(dot, el('span', '', name)); themes.append(b);
     });
     group('Tema', 'purple').append(themes);
+    const own = el('div'); own.dataset.custom = '';
+    for (const [label, key] of [['Zemin', 'theme_bg'], ['Araç Çubuğu', 'theme_bar'], ['Yazı', 'theme_text']]) own.append(picker(label, key, set));
+    const keep = el('div', 'keep'), name = el('input', 'fld');
+    name.placeholder = 'Tema adı'; name.maxLength = 24; name.spellcheck = false;
+    const save = () => {
+      const s = S.settings, list = s.themes.filter(t => t[0] !== name.value.trim());
+      const called = name.value.trim() || 'Temam ' + (s.themes.length + 1);
+      set('themes', [...list, [called, s.theme_bg, s.theme_bar, s.theme_text]]); name.value = '';
+    };
+    name.onkeydown = e => { if (e.key === 'Enter') save(); };
+    keep.append(name, press('act', 'Temayı Kaydet', save));
+    own.append(keep);
+    const saved = el('div', 'saved looks');
+    themes.parentElement.append(saved, own);
     const accents = el('div', 'dots');
     ACCENTS.forEach(([color, name]) => {
       const b = press('', '', () => set('accent', color)); b.title = name; b.dataset.accent = color;
       b.style.setProperty('--tint', color || 'var(--text)'); accents.append(b);
     });
-    group('Vurgu Rengi', 'blue').append(accents);
+    const tint = group('Vurgu Rengi', 'blue'); tint.append(accents);
+    tint.append(picker('Kendi Rengim', 'accent', set));
     group('Araç Çubuğu', 'green');
     pick('Yeri', 'bar_top', [[false, 'Altta'], [true, 'Üstte']]);
     pick('Boyutu', 'bar_size', [['small', 'Küçük'], ['normal', 'Normal'], ['big', 'Büyük']]);
     pick('Köşeler', 'sharp', [[false, 'Yuvarlak'], [true, 'Keskin']]);
     toggle('Sekmede MB Yazısı', 'tab_mb');
-    group('Görünüm', 'yellow');
+    const view = group('Görünüm', 'yellow');
     toggle('Animasyonlar', 'animations');
     toggle('Açılış Sesi', 'startup_sound');
-    const color = el('input', 'bgpick'); color.type = 'color';
-    color.onchange = () => set('bg_color', color.value);
-    opt('Yeni Sekme Rengi', color);
+    toggle('Ufak Sesler', 'sounds');
+    pick('Hareketli Arka Plan', 'wall', [['off', 'Yok'], ['rain', 'Harf Yağmuru'], ['stars', 'Yıldızlar'], ['snow', 'Kar'], ['net', 'Ağ'], ['bubbles', 'Baloncuk'], ['waves', 'Dalga']]);
+    view.append(picker('Arka Plan Hareket Rengi', 'rain_color', set));
+    const plain = picker('Yeni Sekme Rengi', 'bg_color', set); plain.dataset.plain = '';
+    view.append(plain);
     const file = el('input'); file.type = 'file'; file.accept = 'image/*'; file.hidden = true;
     file.onchange = async () => {
       if (!file.files[0]) return;
@@ -596,7 +855,8 @@
 
   // A Ctrl shortcut that needs the bar (the program handles the rest).
   function shortcut(what) {
-    if (what === 'address' || what === 'new') {
+    if (what === 'private') goPrivate();
+    else if (what === 'address' || what === 'new') {
       closeDrop();
       if (what === 'new') urlEl.value = '';
       urlEl.focus(); urlEl.select();
@@ -608,33 +868,57 @@
 
   // Saved passwords: the list has no passwords in it; one is sent here only after the PIN question.
   let PW = null, pwOpen = null; // [site, user] pairs; the entry being shown or changed
-  function showPasswords(all) { PW = all; pwOpen = null; drawPasswords(); }
+  function showPasswords(all, open) { PW = all; pwUnlocked = open; pwOpen = null; drawPasswords(); }
   function showPassword(p) { pwOpen = p; drawPasswords(); }
   function passwordCopied(ok) { const at = inner.querySelector('.pwsaid'); if (at) at.textContent = ok ? 'Şifre kopyalandı' : 'Kopyalanamadı'; }
+  // Sites stay listed, their names and passwords open after the Windows question and shut when the time is up.
+  let pwUnlocked = false, pwSite = null;
+  function passwordsLocked() {
+    PW = PW && PW.map(([site]) => [site, '']);
+    pwOpen = pwSite = null; pwUnlocked = false;
+    drawPasswords();
+  }
+  function showSite(site) { pwSite = site; drawPasswords(); }
   function drawPasswords() {
     const list = inner.querySelector('[data-list=passwords]');
     if (!list || !PW) return;
     const query = inner.querySelector('.pwfind').value.trim().toLowerCase();
-    const found = PW.filter(([site, user]) => (site + ' ' + user).toLowerCase().includes(query));
+    const sites = new Map();
+    for (const [site, user] of PW) sites.set(site, [...(sites.get(site) || []), user]);
+    const found = [...sites].filter(([site, users]) => (site + ' ' + users.join(' ')).toLowerCase().includes(query));
     list.replaceChildren();
-    if (!found.length) list.append(el('div', 'note', PW.length ? 'Sonuç yok' : 'Kayıtlı şifre yok. Bir sitede giriş yapınca Wisp kaydetmeyi sorar.'));
-    for (const [site, user] of found) {
-      const row = item(pretty(site), user || '(adsız)', null); row.classList.add('site', 'pw');
-      const act = (text, cmd, cls) => row.append(press(cls || 'act', text, () => send({ cmd, site, user })));
-      act('Göster', 'pw_show'); act('Kopyala', 'pw_copy'); act('Düzenle', 'pw_edit'); act('Sil', 'pw_del', 'act danger');
-      list.append(row);
-      if (!pwOpen || pwOpen.site !== site || pwOpen.user !== user) continue;
-      const box = el('div', 'pwform');
-      const hide = () => { pwOpen = null; drawPasswords(); };
-      const word = el('input', 'fld'); word.value = pwOpen.password; word.spellcheck = false;
-      if (pwOpen.edit) {
-        const name = el('input', 'fld'); name.value = user; name.spellcheck = false;
-        box.append(name, word, press('act main', 'Kaydet', () => send({ cmd: 'pw_save', site, old: user, user: name.value, password: word.value })), press('act', 'Vazgeç', hide));
-      } else {
-        word.readOnly = true;
-        box.append(word, press('act', 'Gizle', hide));
+    if (!found.length) list.append(el('div', 'note', PW.length ? 'Sonuç yok' : 'Kayıtlı şifre yok. Bir sitede şifreni yazıp giriş yapınca Wisp kaydetmeyi sorar; zaten açık olan oturumların şifresi burada çıkmaz.'));
+    for (const [site, users] of found) {
+      const open = pwUnlocked && pwSite === site, name = pretty(site);
+      const card = el('div', open ? 'pwsite open' : 'pwsite');
+      const head = press('pwhead', '', () => {
+        if (!pwUnlocked) return send({ cmd: 'pw_open', site });
+        pwOpen = null; pwSite = open ? null : site; drawPasswords();
+      });
+      const letter = el('i', 'letter', name.replace(/^(accounts?|authenticate|login|auth)\./, '')[0].toUpperCase());
+      letter.style.setProperty('--hue', [...name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 0));
+      head.append(letter, el('b', '', name), el('span', 'count', users.length > 1 ? '(' + users.length + ')' : ''), el('span', 'turn', '›'));
+      card.append(head);
+      list.append(card);
+      if (!open) continue;
+      for (const user of users) {
+        const row = el('div', 'pwuser'); row.append(el('span', '', user || '(adsız)'));
+        const act = (text, cmd, cls) => row.append(press(cls || 'act', text, () => send({ cmd, site, user })));
+        act('Göster', 'pw_show'); act('Kopyala', 'pw_copy'); act('Düzenle', 'pw_edit'); act('Sil', 'pw_del', 'act danger');
+        card.append(row);
+        if (!pwOpen || pwOpen.site !== site || pwOpen.user !== user) continue;
+        const box = el('div', 'pwform');
+        const hide = () => { pwOpen = null; drawPasswords(); };
+        const word = el('input', 'fld'); word.value = pwOpen.password; word.spellcheck = false;
+        if (pwOpen.edit) {
+          const called = el('input', 'fld'); called.value = user; called.spellcheck = false;
+          box.append(called, word, press('act main', 'Kaydet', () => send({ cmd: 'pw_save', site, old: user, user: called.value, password: word.value })), press('act', 'Vazgeç', hide));
+        } else {
+          word.readOnly = true;
+          box.append(word, press('act', 'Gizle', hide));
+        }
+        card.append(box);
       }
-      list.append(box);
     }
   }
 
@@ -679,23 +963,30 @@
 
   const SECTIONS = [['bookmarks', 'Kayıtlar', 'yellow'], ['history', 'İzler', 'red'], ['downloads', 'İndirilenler', 'blue'], ...(WIN ? [['passwords', 'Şifreler', 'green']] : []), ['settings', 'Ayarlar', 'purple']];
   let section = 'bookmarks';
+  const SECTION_ICONS = {
+    bookmarks: '<path d="M12 4l2.4 5 5.4.7-4 3.7 1.1 5.400-4.900-2.700-4.900 2.700 1.100-5.400-4-3.700 5.400-.7z"/>',
+    history: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/>',
+    downloads: '<path d="M12 4v11m-4.500-4.500L12 15l4.500-4.500M5 19.500h14"/>',
+    passwords: '<circle cx="8" cy="12" r="3.500"/><path d="M11.500 12H20m-3 0v3.500"/>',
+    settings: '<path d="M4 7h9m5 0h2M4 17h2m5 0h9"/><circle cx="15.500" cy="7" r="2.500"/><circle cx="8.500" cy="17" r="2.500"/>',
+  };
   function openDrawer(name) {
     openDrop('drawer', 'drawer', {}, box => {
-      box.style.height = Math.max(0, Math.min(440, innerHeight - BAR - TOP - 16)) + 'px';
+      box.style.height = Math.max(0, Math.min(520, innerHeight - BAR - TOP - 16)) + 'px';
       const nav = el('div', 'nav');
-      SECTIONS.forEach(([key, text, color]) => { const b = press('', text, () => select(key)); b.dataset.key = key; b.dataset.color = color; nav.append(b); });
-      const mark = el('i'); mark.id = 'mark'; nav.append(mark);
+      SECTIONS.forEach(([key, text, color]) => {
+        const b = press('', '', () => select(key)); b.dataset.key = key; b.style.setProperty('--tint', 'var(--' + color + ')');
+        b.innerHTML = '<svg viewBox="0 0 24 24">' + SECTION_ICONS[key] + '</svg><span></span>'; b.lastChild.textContent = text; nav.append(b);
+      });
       box.append(nav, el('div', 'body'));
     });
     select(name);
   }
   function select(name) {
     section = name;
-    inner.querySelectorAll('.nav button').forEach(b => {
-      b.classList.toggle('on', b.dataset.key === name);
-      if (b.dataset.key === name) { $('mark').style.left = b.offsetLeft + 'px'; $('mark').style.width = b.offsetWidth + 'px'; $('mark').style.background = 'var(--' + b.dataset.color + ')'; }
-    });
+    inner.querySelectorAll('.nav button').forEach(b => b.classList.toggle('on', b.dataset.key === name));
     const view = el('div', 'view');
+    view.append(el('div', 'vtitle', SECTIONS.find(s => s[0] === name)[1]));
     inner.querySelector('.body').replaceChildren(view);
     VIEWS[name](view);
   }
@@ -758,7 +1049,7 @@
       send({ cmd: 'downloads' });
     },
     passwords(view) {
-      PW = pwOpen = null;
+      PW = pwOpen = pwSite = null; pwUnlocked = false;
       const tools = el('div', 'tools');
       const search = el('input', 'fld pwfind'); search.placeholder = 'Şifrelerde ara'; search.spellcheck = false;
       search.oninput = drawPasswords;
@@ -768,24 +1059,32 @@
       send({ cmd: 'pw_list' });
     },
     settings(view) {
-      const box = el('div', 'cards'); view.append(box);
+      const box = el('div', 'cards setlist'); view.append(box);
       const { group, pick, toggle, row } = form(box);
       const gezinme = group('Gezinme', 'blue');
       pick('Arama Motoru', 'engine', [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['bing', 'Bing']]);
       pick('Sekme Uyutma', 'sleep_minutes', [[0, 'Kapalı'], [1, '1 Dakika'], [5, '5 Dakika'], [15, '15 Dakika'], [30, '30 Dakika']]);
       const pct = press('act', '%' + S.settings.zoom, () => send({ cmd: 'zoom', step: 0 })); pct.id = 'pct';
       row('Yakınlaştırma', press('act', '−', () => send({ cmd: 'zoom', step: -10 })), pct, press('act', '+', () => send({ cmd: 'zoom', step: 10 })));
+      toggle('Sekmeleri Sormadan Geri Yükle', 'auto_restore');
       if (WIN) {
         const acts = el('div', 'acts'); acts.append(press('act', 'Varsayılan Tarayıcı Yap', () => send({ cmd: 'default_browser' })));
         gezinme.append(acts);
       }
-      group('Gizlilik', 'green');
-      toggle('Kapatınca Çerezleri Sil', 'clear_cookies');
-      toggle('İndirmeden Önce Sor', 'ask_download');
+      group('Engelleme', 'purple');
+      toggle('Reklamları Engelle', 'block_ads');
       toggle('Açılır Pencereleri Engelle', 'block_popups');
       toggle('Kamera, Mikrofon ve Konumu Engelle', 'block_permissions');
+      group('Güvenlik', 'green');
       toggle('Güvensiz Site Uyarısı', 'safe_browsing');
-      toggle('Reklamları Engelle', 'block_ads');
+      toggle('Kapatınca Çerezleri Sil', 'clear_cookies');
+      group('İndirmeler', 'blue');
+      toggle('İndirmeden Önce Sor', 'ask_download');
+      if (WIN) {
+        const where = press('act dir', '', () => send({ cmd: 'download_dir' }));
+        const back = press('act', '×', () => send({ cmd: 'download_dir', reset: true })); back.classList.add('dirback'); back.title = 'İndirilenler Klasörüne Dön';
+        row('İndirme Klasörü', where, back);
+      }
       const aktar = group('Verileri Aktar', 'yellow');
       const marks = el('input'); marks.type = 'file'; marks.accept = '.html,.htm'; marks.hidden = true;
       marks.onchange = async () => {
@@ -795,10 +1094,49 @@
       };
       row('Yer İmi ve Geçmiş', el('span', 'importers'));
       row('Yer İmi Dosyası', press('act', 'Dosya Seç', () => marks.click()), marks);
+      if (WIN) {
+        const keys = el('input'); keys.type = 'file'; keys.accept = '.csv'; keys.hidden = true;
+        keys.onchange = async () => {
+          if (!keys.files[0]) return;
+          send({ cmd: 'import_passwords', csv: await keys.files[0].text() });
+          keys.value = '';
+        };
+        row('Şifre İçe Aktar', press('act', 'Dosya Seç', () => keys.click()), keys);
+        row('Şifre Dışa Aktar', press('act', 'Kaydet', () => send({ cmd: 'pw_export' })));
+      }
       aktar.append(el('div', 'note imported'));
       send({ cmd: 'import_list' });
+      box.querySelectorAll('.opt > span:first-child').forEach(s => s.prepend(drawing('<svg viewBox="0 0 16 16">' + SET_ICONS[s.textContent] + '</svg>')));
+      downloadDir(S.settings.download_dir);
     },
   };
+
+  const SET_ICONS = {
+    'Arama Motoru': '<circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5 14 14"/>',
+    'Sekme Uyutma': '<path d="M13 9.5A5.5 5.5 0 0 1 6.500 3 5.500 5.500 0 1 0 13 9.500z"/>',
+    'Yakınlaştırma': '<circle cx="7" cy="7" r="4.5"/><path d="M10.500 10.500 14 14M5 7h4M7 5v4"/>',
+    'Sekmeleri Sormadan Geri Yükle': '<path d="M3 8a5 5 0 1 0 1.500-3.500M3 2v3h3"/>',
+    'Reklamları Engelle': '<circle cx="8" cy="8" r="6"/><path d="M3.800 3.800l8.400 8.400"/>',
+    'Açılır Pencereleri Engelle': '<path d="M2 3h12v10H2zM2 6h12"/>',
+    'Kamera, Mikrofon ve Konumu Engelle': '<path d="M2 5h8v6H2zM10 7l4-2v6l-4-2"/>',
+    'Güvensiz Site Uyarısı': '<path d="M8 2l5 2v4c0 3-2 5-5 6-3-1-5-3-5-6V4z"/>',
+    'Kapatınca Çerezleri Sil': '<path d="M3 4h10M6 4V2.500h4V4M4.500 4l.500 9.500h6L11.500 4"/>',
+    'İndirmeden Önce Sor': '<path d="M8 2v8M5 7l3 3 3-3M3 13.500h10"/>',
+    'İndirme Klasörü': '<path d="M2 4h4l1.500 2H14v7H2z"/>',
+    'Yer İmi ve Geçmiş': '<circle cx="8" cy="8" r="6"/><path d="M8 4.500V8l2.500 1.500"/>',
+    'Yer İmi Dosyası': '<path d="M4 2h8v12l-4-3-4 3z"/>',
+    'Şifre Dışa Aktar': '<path d="M8 10V2M5 5l3-3 3 3M3 13.500h10"/>',
+    'Şifre İçe Aktar': '<circle cx="5" cy="8" r="3"/><path d="M8 8h6M12 8v3"/>',
+  };
+  // The download folder's button says which one; the cross is there only for a folder of one's own.
+  function downloadDir(path) {
+    S.settings.download_dir = path;
+    const at = inner.querySelector('.dir');
+    if (!at) return;
+    at.textContent = path ? path.split(/[\\/]/).filter(Boolean).pop() : 'İndirilenler';
+    at.title = path;
+    inner.querySelector('.dirback').hidden = !path;
+  }
 
   // Buttons for the browsers found on this computer.
   function showImporters(found) {
@@ -981,7 +1319,8 @@
   }
 
   $('plus').onclick = () => { closeDrop(); send({ cmd: 'new' }); };
-  $('incog').onclick = () => { closeDrop(); send({ cmd: 'private' }); };
+  $('incog').onclick = goPrivate;
+  $('mine').onclick = () => leap(false, [S.panel ? 'Wisp' : S.personal, $('mine').innerHTML], $('more'), () => send({ cmd: 'personal' }));
 
   // Sekme grupları: a chip next to the tabs that opens its own tabs upward.
   const TINTS = ['#b79cff', '#6ea8ff', '#5fd97a', '#ffd166', '#ff9f5c', '#ff5c5c', '#ff8fd0', '#9aa4b2'];
@@ -990,11 +1329,6 @@
   let openId = 0; // the group whose list is open
   const groupOf = (id) => (S.groups || []).find(g => g.id === id);
   const nameOf = (t) => t.title || (t.private ? 'Gizli Sekme' : 'Yeni Sekme');
-  // The new-group button sits above the star, whatever the width of the total next to it.
-  const alignFolder = () => {
-    const row = $('folder').parentElement.getBoundingClientRect(), total = $('total').getBoundingClientRect();
-    $('folder').style.marginRight = Math.max(0, row.right - total.left + 4) + 'px';
-  };
   const placeAt = (node, width) => {
     const r = node.getBoundingClientRect();
     return { left: Math.max(8, Math.min(innerWidth - width - 8, r.left)), width };
@@ -1189,7 +1523,7 @@
     leaving = true;
     setTimeout(() => {
       splash.classList.add('out');
-      setTimeout(() => { splash.remove(); send({ cmd: 'drop', open: false }); }, S.settings.animations === false ? 0 : 360);
+      setTimeout(() => { splash.remove(); send({ cmd: 'drop', open: false }); offerRestore(); }, S.settings.animations === false ? 0 : 360);
     }, Math.max(0, HOLD - (performance.now() - born)));
   }
   setTimeout(openingDone, 4000);

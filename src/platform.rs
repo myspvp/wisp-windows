@@ -8,7 +8,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VIRTUAL_KEY, VK_CONTROL, VK_MENU, VK_SHIFT};
 use serde_json::Value;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
-use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
+use windows::Win32::UI::Shell::{FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellLinkW, SIGDN_FILESYSPATH, ShellLink};
 use webview2_com::{
     AcceleratorKeyPressedEventHandler,
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
@@ -699,4 +699,46 @@ pub fn confirm(hwnd: isize, text: &str) -> bool {
 pub fn alert(hwnd: isize, text: &str) {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     unsafe { MessageBoxW(hwnd, wide(text).as_ptr(), wide("Wisp").as_ptr(), 0x10) };
+}
+
+/// Windows' own "save as" window, offering `name`; None when it is closed without a choice.
+pub fn save_file(owner: isize, name: &str) -> Option<std::path::PathBuf> {
+    unsafe {
+        let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetFileName(&HSTRING::from(name)).ok()?;
+        dialog.SetDefaultExtension(&HSTRING::from("csv")).ok()?;
+        dialog.Show(Some(windows::Win32::Foundation::HWND(owner as *mut _))).ok()?;
+        let path = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let text = path.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(path.0 as *const _));
+        text.map(std::path::PathBuf::from)
+    }
+}
+
+/// Windows' own "pick a folder" window; None when it is closed without a choice.
+pub fn pick_folder(owner: isize) -> Option<std::path::PathBuf> {
+    unsafe {
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS).ok()?;
+        dialog.Show(Some(windows::Win32::Foundation::HWND(owner as *mut _))).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
+        path.map(std::path::PathBuf::from)
+    }
+}
+
+/// `on` hears when the page starts and stops playing sound.
+pub fn on_audio(view: &WebView, on: impl Fn(bool) + 'static) {
+    let Ok(core) = view.webview().cast::<ICoreWebView2_8>() else { return };
+    let handler = webview2_com::IsDocumentPlayingAudioChangedEventHandler::create(Box::new(move |sender, _| {
+        if let Some(s) = sender {
+            let mut playing = false.into();
+            unsafe { s.cast::<ICoreWebView2_8>()?.IsDocumentPlayingAudio(&mut playing)? };
+            on(playing.as_bool());
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    let _ = unsafe { core.add_IsDocumentPlayingAudioChanged(&handler, &mut token) };
 }

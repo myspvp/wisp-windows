@@ -124,3 +124,59 @@ fn history(db: &Path) -> Option<Vec<Visit>> {
     };
     complete.then_some(found)
 }
+
+/// The same file written: (site, user name, password) under the names browsers use.
+#[cfg(windows)]
+pub fn to_csv(rows: &[(String, String, String)]) -> String {
+    let cell = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+    let mut out = String::from("name,url,username,password\r\n");
+    for (site, user, password) in rows {
+        out += &format!("{},{},{},{}\r\n", cell(site), cell(site), cell(user), cell(password));
+    }
+    out
+}
+
+/// (address, user name, password) rows of the password file a browser exports (CSV).
+#[cfg(windows)]
+pub fn passwords(csv: &str) -> Vec<(String, String, String)> {
+    let (mut rows, mut row, mut cell, mut quoted) = (Vec::new(), Vec::new(), String::new(), false);
+    let mut chars = csv.trim_start_matches('\u{feff}').chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => cell.extend(chars.next()),
+            '"' => quoted = !quoted,
+            ',' if !quoted => row.push(std::mem::take(&mut cell)),
+            '\n' if !quoted => {
+                row.push(std::mem::take(&mut cell));
+                rows.push(std::mem::take(&mut row));
+            }
+            '\r' if !quoted => {}
+            _ => cell.push(c),
+        }
+    }
+    row.push(cell);
+    rows.push(row);
+    // The columns differ between browsers; the first row names them.
+    let column = |name: &str| rows[0].iter().position(|h| h.eq_ignore_ascii_case(name));
+    let (Some(url), Some(user), Some(password)) = (column("url"), column("username"), column("password")) else { return Vec::new() };
+    let get = |r: &Vec<String>, i: usize| r.get(i).cloned().unwrap_or_default();
+    rows[1..].iter().map(|r| (get(r, url), get(r, user), get(r, password))).filter(|(u, _, p)| !u.is_empty() && !p.is_empty()).collect()
+}
+
+#[cfg(all(test, windows))]
+mod csv_tests {
+    #[test]
+    fn what_is_written_reads_back() {
+        let rows = vec![("https://a.example".to_string(), "a,\"b".to_string(), "p\nq \"r\"".to_string())];
+        assert_eq!(super::passwords(&super::to_csv(&rows)), rows);
+    }
+
+    #[test]
+    fn reads_exported_passwords() {
+        let file = "\u{feff}name,url,username,password,note\r\na,https://a.example/login,u@x.com,\"p,\"\"q\",\"two\nlines\"\r\nb,https://b.example/,me,s,\r\n";
+        let got = super::passwords(file);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], ("https://a.example/login".into(), "u@x.com".into(), "p,\"q".into()));
+        assert!(super::passwords("\"a\",\"b\"\n1,2").is_empty());
+    }
+}

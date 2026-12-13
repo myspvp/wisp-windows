@@ -6,11 +6,12 @@
   const shown = (e) => !e.disabled && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== 'hidden';
   const boxes = () => [...document.querySelectorAll('input[type=password]')];
   // The name box: the last shown text box before the password box, in the same form. Sign-ins that ask the name
-  // on an earlier step often keep it in a hidden one marked as such.
+  // on an earlier step often keep it in a hidden one marked as such, or one that only holds the address (Google).
   const nameBox = (password) => {
     const all = [...(password.form || document).querySelectorAll('input')];
     return all.slice(0, all.indexOf(password)).reverse().find((e) => ['text', 'email', 'tel'].includes(e.type) && shown(e))
-      || document.querySelector('input[autocomplete~=username]');
+      || document.querySelector('input[autocomplete~=username]')
+      || [...document.querySelectorAll('input[type=email], input[name=identifier]')].find((e) => e.value);
   };
 
   let sent = '';
@@ -27,7 +28,7 @@
   addEventListener('click', (e) => {
     const button = e.target.closest?.('button, input[type=submit], [role=button]');
     // A button that sends its form, or says it signs in; not the eye that shows the password.
-    if (button && ((button.type === 'submit' && button.form) || /giriş|oturum|kayıt|log ?in|sign ?(in|up)|continue|devam/i.test(button.textContent + (button.value || '')))) save();
+    if (button && ((button.type === 'submit' && button.form) || /giriş|oturum|kayıt|log ?in|sign ?(in|up)|continue|devam|[iİ]leri|next/i.test(button.textContent + (button.value || '')))) save();
   }, true);
 
   // As a page's own script would not notice a value set from here, it is set the native way and announced.
