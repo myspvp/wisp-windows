@@ -573,10 +573,6 @@ impl App {
             }
             self.engine.window.set_fullscreen(None);
         }
-        #[cfg(windows)]
-        if id != self.active {
-            self.float_video(id);
-        }
         let zoom = self.store.settings.zoom;
         if let Some(t) = self.tabs.iter_mut().find(|t| t.id == self.active) {
             t.last_active = Instant::now();
@@ -594,26 +590,6 @@ impl App {
             }
         }
         self.show_active();
-    }
-
-    /// The video playing in the tab being left goes on in a small window; coming back takes it in again.
-    /// shortcut: a player inside another site's frame is not found; only the page's own videos are.
-    #[cfg(windows)]
-    fn float_video(&self, to: u32) {
-        let tab = |id| self.tabs.iter().find(|t| t.id == id);
-        let run = |t: &Tab, script: &str| {
-            if let Some(v) = &t.view {
-                // As a click of the user's: the engine opens the small window for nothing less.
-                platform::devtools(v, "Runtime.evaluate", &json!({ "expression": script, "userGesture": true }), |_| {});
-            }
-        };
-        if let Some(t) = tab(to) {
-            run(t, "document.pictureInPictureElement && document.exitPictureInPicture()");
-        }
-        // Never across the line between private and ordinary tabs.
-        if let Some(from) = tab(self.active).filter(|f| f.audible && f.volume > 0 && tab(to).is_some_and(|t| t.private == f.private)) {
-            run(from, "[...document.querySelectorAll('video')].find(v => !v.paused && !v.muted && v.videoWidth > 200 && !v.disablePictureInPicture)?.requestPictureInPicture()");
-        }
     }
 
     /// Shows the active tab's page and hides the rest. While it is still loading the old page stays.

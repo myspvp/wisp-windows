@@ -22,7 +22,6 @@ There is also a [macOS version](https://github.com/myspvp/wisp-macos), not yet t
 - Private mode with its own set of tabs, switched on and off from the title strip.
 - A separate volume level for each tab, and a speaker button to mute the one that is playing.
 - Pinned tabs, and last time's tabs can be brought back (asked, or by itself).
-- A playing video moves into a small window when you switch tabs.
 
 **Everyday use**
 - Can be your default browser: a link clicked in another program opens as a new tab in the open window.
