@@ -53,6 +53,14 @@
     ours = saved.password;
     if (password.value !== ours) put(password, ours);
   };
+  // Sign-ins that ask the name first (Google, Microsoft) show its box with no password box yet. Only boxes that
+  // say they are for signing in: a newsletter's e-mail box is none of our business.
+  const firstStep = () => [...document.querySelectorAll('input[autocomplete~=username], input[name=identifier], input[name=loginfmt]')]
+    .find((e) => ['text', 'email', 'tel'].includes(e.type) && shown(e));
+  const fillName = async (box) => {
+    const found = !box.value && (await ask({ k: 'want', user: '' }));
+    if (found && !box.value) put(box, JSON.parse(found).user);
+  };
   addEventListener('change', (e) => {
     const password = boxes().find(shown);
     if (password && e.target === nameBox(password)) fill();
@@ -62,7 +70,8 @@
   const seen = new WeakSet();
   const look = () => {
     const password = boxes().find(shown);
-    if (password && !seen.has(password)) { seen.add(password); fill(); }
+    const box = password || firstStep();
+    if (box && !seen.has(box)) { seen.add(box); if (password) fill(); else fillName(box); }
   };
   let due = 0;
   new MutationObserver(() => { due ||= setTimeout(() => { due = 0; look(); }, 300); })

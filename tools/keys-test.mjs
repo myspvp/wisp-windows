@@ -77,6 +77,9 @@ try {
   await wait(600);
   assert.deepEqual(await values(), ['ali', 'gizli1'], 'a box that appears later is filled');
 
+  await load('<input name="identifier" type="email" autocomplete="username webauthn"><input type="email" id="news">', account);
+  assert.deepEqual(await values(), ['ali', ''], 'the name is filled where a sign-in asks it first, not in other e-mail boxes');
+
   await load(form, account, 'http:');
   assert.deepEqual([await values(), await run('asked')], [['', ''], []], 'nothing happens without https');
   console.log('keys.js: all checks passed');
