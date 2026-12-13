@@ -44,14 +44,13 @@
   .tab.priv { outline:1px dashed var(--dim); outline-offset:-1px; }
   .tab.gone { max-width:0; min-width:0; padding-left:0; padding-right:0; opacity:0; }
   .tab .t { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .tab .pic { display:none; }
+  .tab .pic { display:flex; flex:none; }
   .tab .spk { display:none; flex:0 0 20px; height:20px; border-radius:6px; color:var(--dim); }
   .tab .spk:hover { background:var(--knob); color:var(--text); }
   .tab .spk svg { width:14px; height:14px; fill:none; stroke:currentColor; stroke-width:1.3; stroke-linecap:round; vertical-align:middle; }
   .tab.loud .spk { display:block; }
   .tab.pinned { flex:0 0 44px; width:44px; justify-content:center; padding:0 0 4px; }
   .tab.pinned .t, .tab.pinned .mb, .tab.pinned .x, .tab.pinned.loud .pic { display:none; }
-  .tab.pinned .pic { display:flex; }
   .tab .mb { font-size:11px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
   .x { flex:0 0 18px; height:18px; line-height:16px; border-radius:6px; color:var(--dim); transition:background .15s, color .15s, opacity .15s; }
   .x:hover { background:var(--knob); color:var(--text); }
@@ -139,7 +138,7 @@
   #drop.drawer { left:8px; right:8px; border-radius:14px 14px 0 0; border-bottom:1px solid var(--line); }
   #drop.under { top:36px; bottom:auto; }
   #inner > .tools:only-child { margin:0; padding:4px; }
-  body.top #drop:not(.under) { top:calc(36px + var(--barh)); bottom:auto; }
+  body.top #drop { top:calc(36px + var(--barh)); bottom:auto; }
   body.top #drop.side { top:calc(36px + var(--space)); bottom:0; }
   body.top #drop.drawer { border-radius:0 0 14px 14px; border-bottom:none; border-top:1px solid var(--line); }
   .drawer #inner { display:flex; }
@@ -388,12 +387,18 @@
   // Tabs are updated in place, so opening, closing and weight changes can animate.
   const tabEls = new Map();
   const tone = (mb) => mb < 120 ? 'var(--green)' : mb < 250 ? 'var(--yellow)' : 'var(--red)';
+  // The wheel button closes a tab; held down it would otherwise start the engine's scrolling.
+  function middleCloses(node, id) {
+    node.addEventListener('mousedown', e => { if (e.button === 1) e.preventDefault(); });
+    node.addEventListener('auxclick', e => { if (e.button === 1) send({ cmd: 'close', id }); });
+  }
   function makeTab(id) {
     const d = el('div', 'tab gone');
     const x = press('x', '×', (e) => { e.stopPropagation(); send({ cmd: 'close', id }); });
     d.onclick = () => send({ cmd: 'switch', id });
     d.dataset.id = id;
     draggable(d, id);
+    middleCloses(d, id);
     const spk = press('spk', '', (e) => { e.stopPropagation(); send({ cmd: 'mute', id }); });
     d.oncontextmenu = (e) => { e.preventDefault(); tabMenu(id, d); };
     d.append(el('span', 'pic'), el('span', 't'), el('span', 'mb'), spk, x, el('i', 'w'));
@@ -1396,6 +1401,7 @@
       row.prepend(favicon(t.icon));
       row.append(press('x', '×', (e) => { e.stopPropagation(); send({ cmd: 'close', id: t.id }); }));
       draggable(row, t.id);
+      middleCloses(row, t.id);
       list.append(row);
     }
     if (!list.children.length) list.append(el('div', 'note', 'Boş Grup'));
