@@ -39,7 +39,9 @@ const load = async (html, saved, protocol = 'https:') => {
     const saved = ${JSON.stringify(saved)};
     const webkit = { messageHandlers: { wispKeys: { postMessage: async (text) => {
       const m = JSON.parse(text); asked.push(m);
-      return m.k === 'want' && saved && (!m.user || m.user === saved.user) ? JSON.stringify(saved) : null;
+      if (m.k !== 'want' || !saved) return null;
+      const mine = [saved].flat().filter((a) => !m.user || m.user === a.user);
+      return !mine.length ? null : JSON.stringify(mine.length > 1 ? { users: mine.map((a) => a.user) } : mine[0]);
     } } } };
     new Function('location', 'webkit', ${JSON.stringify(source)})({ protocol: ${JSON.stringify(protocol)} }, webkit);`);
   await wait(100);
@@ -79,6 +81,23 @@ try {
 
   await load('<input name="identifier" type="email" autocomplete="username webauthn"><input type="email" id="news">', account);
   assert.deepEqual(await values(), ['ali', ''], 'the name is filled where a sign-in asks it first, not in other e-mail boxes');
+
+  // Two accounts: nothing is filled until one is chosen from the list under the box (a real click: the list
+  // is out of the page's reach).
+  const two = [account, { user: 'veli', password: 'yeni2' }];
+  const choose = async (selector, row) => {
+    const [x, y] = await run(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return [r.left + 20, r.bottom + 9 + 36 * ${row} + 18]; })()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
+    await wait(100);
+  };
+  await load(form, two);
+  assert.deepEqual(await values(), ['', ''], 'with two accounts nothing is filled by itself');
+  await choose('[name=u]', 1);
+  assert.deepEqual(await values(), ['veli', 'yeni2'], 'the chosen account is filled');
+
+  await load('<input name="identifier" type="email" autocomplete="username">', two);
+  await choose('input', 0);
+  assert.deepEqual(await values(), ['ali'], 'the chosen name is filled on a name-only step');
 
   await load(form, account, 'http:');
   assert.deepEqual([await values(), await run('asked')], [['', ''], []], 'nothing happens without https');

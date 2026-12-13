@@ -37,6 +37,59 @@
     for (const kind of ['input', 'change']) box.dispatchEvent(new Event(kind, { bubbles: true }));
   };
   let ours = ''; // what was put in the password box; anything the user typed is left alone
+
+  // More than one account for the site: their names are listed under the box and the person chooses. The list
+  // sits in a closed root, out of reach of the page's styles and scripts.
+  let list = null;
+  const close = () => { list?.host.remove(); list = null; };
+  const offered = new WeakMap(); // box -> the names
+  const open = (box) => {
+    close();
+    if (!offered.has(box) || !shown(box) || box.value || (box.type === 'password' && nameBox(box)?.value)) return;
+    const host = document.createElement('div');
+    const menu = host.attachShadow({ mode: 'closed' }).appendChild(document.createElement('div'));
+    menu.style.cssText = 'position:fixed;z-index:2147483647;max-height:216px;overflow:auto;padding:4px 0;background:#17171a;color:#eee;border:1px solid #38383f;border-radius:8px;box-shadow:0 8px 24px #0008;font:14px/36px system-ui,sans-serif;text-align:left';
+    for (const user of offered.get(box)) {
+      const row = menu.appendChild(document.createElement('div'));
+      row.textContent = user;
+      row.style.cssText = 'height:36px;padding:0 14px;cursor:pointer;white-space:nowrap';
+      row.onmouseenter = () => { row.style.background = '#2a2a31'; };
+      row.onmouseleave = () => { row.style.background = ''; };
+      row.onmousedown = (e) => e.preventDefault(); // the box keeps the focus
+      row.onclick = () => pick(box, user);
+    }
+    document.documentElement.append(host);
+    list = { host, box };
+    // It follows its box: sign-in pages slide them about, and take them away.
+    const place = () => {
+      if (list?.host !== host) return;
+      if (!shown(box)) return close();
+      const at = box.getBoundingClientRect();
+      Object.assign(menu.style, { left: at.left + 'px', top: at.bottom + 4 + 'px', minWidth: at.width + 'px' });
+      requestAnimationFrame(place);
+    };
+    place();
+  };
+  const offer = (where, users) => {
+    for (const box of where) {
+      if (!offered.has(box)) {
+        for (const kind of ['focus', 'click']) box.addEventListener(kind, () => open(box));
+        box.addEventListener('input', close);
+      }
+      offered.set(box, users);
+    }
+    open(where[0]);
+  };
+  const pick = async (box, user) => {
+    close();
+    const name = box.type === 'password' ? nameBox(box) : box;
+    if (name && shown(name)) return put(name, user); // the change brings the password, where there is a box for it
+    const found = await ask({ k: 'want', user });
+    if (found && (!box.value || box.value === ours)) put(box, (ours = JSON.parse(found).password));
+  };
+  addEventListener('mousedown', (e) => { if (list && e.target !== list.host && e.target !== list.box) close(); }, true);
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' || e.key === 'Tab') close(); }, true);
+
   const fill = async () => {
     const password = boxes().find(shown);
     const free = () => !password.value || password.value === ours;
@@ -44,11 +97,12 @@
     const name = nameBox(password);
     const found = await ask({ k: 'want', user: name?.value ?? '' });
     if (!free()) return;
-    if (!found) {
+    const saved = found && JSON.parse(found);
+    if (!saved || saved.users) {
       if (password.value) put(password, ''); // another name was typed: its password is not the one there
+      if (saved) offer(name && shown(name) ? [name, password] : [password], saved.users);
       return;
     }
-    const saved = JSON.parse(found);
     if (name && !name.value) put(name, saved.user);
     ours = saved.password;
     if (password.value !== ours) put(password, ours);
@@ -59,7 +113,10 @@
     .find((e) => ['text', 'email', 'tel'].includes(e.type) && shown(e));
   const fillName = async (box) => {
     const found = !box.value && (await ask({ k: 'want', user: '' }));
-    if (found && !box.value) put(box, JSON.parse(found).user);
+    if (!found || box.value) return;
+    const saved = JSON.parse(found);
+    if (saved.users) offer([box], saved.users);
+    else put(box, saved.user);
   };
   addEventListener('change', (e) => {
     const password = boxes().find(shown);

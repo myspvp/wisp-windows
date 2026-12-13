@@ -946,11 +946,20 @@ impl App {
         // A change-password form has no name box: with one entry for the site, it is that one's new password.
         let only = user.is_empty().then(|| vault::list(&self.owner).into_iter().filter(|(s, _)| *s == site).collect::<Vec<_>>()).filter(|l| l.len() == 1);
         let user = only.as_ref().filter(|_| asked["k"] == "save").map_or(user, |l| l[0].1.as_str());
-        // A name left empty would match any entry when asking, but only the nameless one when saving.
-        let saved = |any: bool| vault::list(&self.owner).into_iter().find(|(s, u)| *s == site && (u == user || any && user.is_empty()));
+        // Saving: a name left empty is only the nameless entry.
+        let saved = || vault::list(&self.owner).into_iter().find(|(s, u)| *s == site && u == user);
         match asked["k"].as_str() {
             Some("want") => {
-                let found = saved(true).and_then(|(s, u)| vault::password(&self.owner, &s, &u).map(|p| json!({ "user": u, "password": p }).to_string()));
+                let mut names: Vec<String> = vault::list(&self.owner).into_iter().filter(|(s, u)| *s == site && (user.is_empty() || u == user)).map(|(_, u)| u).collect();
+                if names.len() > 1 {
+                    names.retain(|u| !u.is_empty());
+                }
+                // More than one and none named: the page lists them for the person to choose, no password yet.
+                let found = match names.as_slice() {
+                    [] => None,
+                    [u] => vault::password(&self.owner, &site, u).map(|p| json!({ "user": u, "password": p }).to_string()),
+                    many => Some(json!({ "users": many }).to_string()),
+                };
                 // The page may have moved on meanwhile: only the site that asked gets the answer.
                 if view.url().ok().and_then(|now| vault::site(&now)).as_ref() == Some(&site) {
                     platform::post(view, &json!({ "id": number, "found": found }).to_string());
@@ -958,7 +967,7 @@ impl App {
             }
             Some("save") => {
                 let Some(password) = asked["password"].as_str().filter(|p| !p.is_empty()) else { return };
-                let known = saved(false);
+                let known = saved();
                 if known.is_some() && vault::password(&self.owner, &site, user).as_deref() == Some(password) {
                     return;
                 }
