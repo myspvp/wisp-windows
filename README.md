@@ -20,15 +20,19 @@ There is also a [macOS version](https://github.com/myspvp/wisp-macos), not yet t
 - Idle tabs go to sleep after 5 minutes (adjustable) and wake up when clicked.
 - Drag to reorder. Tab groups with a name and a colour: drag tabs in, click the group to open its list, drag them out again. Groups are kept between sessions.
 - Private mode with its own set of tabs, switched on and off from the title strip.
-- A separate volume level for each tab.
+- A separate volume level for each tab, and a speaker button to mute the one that is playing.
+- Pinned tabs, and last time's tabs can be brought back (asked, or by itself).
+- A playing video moves into a small window when you switch tabs.
 
 **Everyday use**
 - Can be your default browser: a link clicked in another program opens as a new tab in the open window.
 - Keyboard shortcuts: Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+Tab, Ctrl+1 to 9, Ctrl+L, Ctrl+D, Ctrl+H, Ctrl+J and Ctrl+Shift+N (private mode).
-- A password manager: Wisp asks before saving, fills sign-in forms and lists what is saved. Passwords are kept in Windows Credential Manager, and showing, copying or changing one asks for your Windows PIN or fingerprint (on a computer with neither, it asks you to confirm). Private tabs never save.
+- A password manager: Wisp asks before saving, fills sign-in forms and lists what is saved. Passwords are kept in Windows Credential Manager, and opening the list asks for your Windows PIN, fingerprint or account password (on a computer with none of them, it asks you to confirm) and locks again after 5 minutes. Passwords can be imported from and exported to a CSV file. Private tabs never save.
 - Bookmarks with folders, history, and a new tab page with your own site shortcuts.
 - Import of bookmarks and history from Brave, Chrome or Edge.
 - Extensions from the Chrome Web Store.
+- A YouTube video opens at the minute you left it.
+- Choose the download folder; a download never overwrites a file.
 - DuckDuckGo by default; Google and Bing are options.
 - Zoom, opening animation and sound (can be turned off).
 
