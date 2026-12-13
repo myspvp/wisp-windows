@@ -10,7 +10,7 @@ use serde_json::Value;
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile};
 use windows::Win32::UI::Shell::{FOS_PICKFOLDERS, FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellLinkW, SIGDN_FILESYSPATH, ShellLink};
 use webview2_com::{
-    AcceleratorKeyPressedEventHandler,
+    AcceleratorKeyPressedEventHandler, BytesReceivedChangedEventHandler, DownloadStartingEventHandler, StateChangedEventHandler,
     BrowserExtensionEnableCompletedHandler, BrowserExtensionRemoveCompletedHandler,
     ProfileAddBrowserExtensionCompletedHandler, ProfileGetBrowserExtensionsCompletedHandler,
     CallDevToolsProtocolMethodCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
@@ -88,6 +88,58 @@ pub fn setup(_on_page_click: impl Fn() + 'static, _on_rules_ready: impl Fn() + '
 /// Background tabs keep running but give back memory.
 pub fn memory_low(view: &WebView, low: bool) {
     let _ = view.set_memory_usage_level(if low { MemoryUsageLevel::Low } else { MemoryUsageLevel::Normal });
+}
+
+thread_local! {
+    // Downloads waiting for their answer (COM objects stay on this thread).
+    static WAITING: RefCell<std::collections::HashMap<u32, (ICoreWebView2DownloadStartingEventArgs, ICoreWebView2Deferral)>> = Default::default();
+}
+
+/// Each download of the view is held until `answer_download`; `asked` gets its number, address and the engine's
+/// own path for it, `moved` the bytes received and in total while it comes in, and None when it is over.
+pub fn on_download(view: &WebView, asked: impl Fn(u32, String, std::path::PathBuf) + 'static, moved: impl Fn(u32, Option<(i64, i64)>) + Clone + 'static) {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+    let Ok(core) = view.webview().cast::<ICoreWebView2_4>() else { return };
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        unsafe {
+            let operation = args.DownloadOperation()?;
+            let (mut uri, mut path) = (PWSTR::null(), PWSTR::null());
+            operation.Uri(&mut uri)?;
+            args.ResultFilePath(&mut path)?;
+            let tell = moved.clone();
+            let report = move |operation: Option<ICoreWebView2DownloadOperation>| {
+                let Some(operation) = operation else { return Ok(()) };
+                let (mut state, mut got, mut total) = (Default::default(), 0i64, 0i64);
+                operation.State(&mut state)?;
+                operation.BytesReceived(&mut got)?;
+                operation.TotalBytesToReceive(&mut total)?;
+                tell(number, (state == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS).then_some((got, total)));
+                Ok(())
+            };
+            let (bytes, state) = (report.clone(), report);
+            operation.add_BytesReceivedChanged(&BytesReceivedChangedEventHandler::create(Box::new(move |o, _| bytes(o))), &mut 0)?;
+            operation.add_StateChanged(&StateChangedEventHandler::create(Box::new(move |o, _| state(o))), &mut 0)?;
+            let deferral = args.GetDeferral()?;
+            WAITING.with_borrow_mut(|w| w.insert(number, (args.clone(), deferral)));
+            asked(number, take_pwstr(uri), take_pwstr(path).into());
+        }
+        Ok(())
+    }));
+    let _ = unsafe { core.add_DownloadStarting(&handler, &mut 0) };
+}
+
+/// Lets a held download go to `to`, or drops it. The engine's own download box stays shut.
+pub fn answer_download(number: u32, to: Option<&Path>) {
+    let Some((args, deferral)) = WAITING.with_borrow_mut(|w| w.remove(&number)) else { return };
+    unsafe {
+        let _ = match to {
+            Some(path) => args.SetResultFilePath(&HSTRING::from(path.as_os_str())).and_then(|_| args.SetHandled(true)),
+            None => args.SetCancel(true),
+        };
+        let _ = deferral.Complete();
+    }
 }
 
 /// Microsoft SmartScreen: the warning page for dangerous sites and downloads.

@@ -279,6 +279,11 @@
   .fld { display:block; width:100%; }
   .field { padding:0 4px 6px; }
   .tools { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+  #dling { margin-left:14px; font-size:12px; color:var(--dim); white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .ask { padding:6px 8px 2px; }
+  .ask b { display:block; margin:6px 0 2px; font-size:14px; overflow-wrap:anywhere; }
+  .ask .note { padding:0 0 10px; }
+  .ask .acts { display:flex; gap:8px; }
   .tools .note { flex:1; padding:0 8px; }
   .act { flex:0 0 auto; height:30px; padding:0 14px; border:1px solid var(--line); border-radius:9px; transition:background .15s, transform .15s var(--ease); }
   .act:hover { background:var(--raise); }
@@ -314,6 +319,7 @@
 <div id="splash"><img id="logo" alt="" src="data:image/png;base64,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"><b>Wisp</b></div>
 <div id="strip">
   <span id="name"><img id="mark16" alt="">Wisp<span id="mode"></span></span>
+    <span id="dling"></span>
     <div id="tray">
       <button class="ib" id="more" title="Menü">
         <svg viewBox="0 0 16 16"><path d="M3 8h.01M8 8h.01M13 8h.01" stroke-width="2.2" stroke-linecap="round"/></svg>
@@ -467,6 +473,7 @@
     const pct = $('pct'); if (pct) pct.textContent = '%' + s.settings.zoom;
     showVolume(s.volume);
     if (kind === 'group') paintGroup();
+    if (s.ask) offerRestore(); else if (kind === 'ask') closeDrop();
     if (s.restore) { offerRestore(); if (kind === 'restore') report(); } else if (kind === 'restore') closeDrop();
     if (kind === 'drawer' && section === 'bookmarks' && JSON.stringify(s.bookmarks) !== shownBookmarks) select('bookmarks');
   }
@@ -501,7 +508,7 @@
     report();
   }
   function closeDrop() {
-    if (kind === null || kind === 'curtain' || kind === 'restore' && S.restore) return; // the curtain lifts by itself, the offer waits for an answer
+    if (kind === null || kind === 'curtain' || kind === 'restore' && S.restore || kind === 'ask' && S.ask) return; // the curtain lifts by itself, the offers wait for an answer
     kind = null;
     document.body.classList.remove('drawer-open');
     if (pwOpen) { pwOpen = null; drawPasswords(); } // no password stays in the hidden box
@@ -509,7 +516,23 @@
     closing = setTimeout(() => { shown = false; dropEl.style.display = 'none'; send({ cmd: 'drop', open: false }); offerRestore(); }, S.settings.animations ? 240 : 0);
   }
   // Last time's tabs, offered under the title strip until answered. Another box may cover it; it comes back.
+  // A held download waits the same way, ahead of whatever else is open.
+  let askShown = 0;
+  function offerDownload() {
+    if (kind === 'curtain' || kind === 'ask' && askShown === S.ask.id) return;
+    const { id, name, host } = S.ask, width = Math.min(420, innerWidth - 16);
+    askShown = id;
+    openDrop('ask', 'pop under', { left: (innerWidth - width) / 2, width }, d => {
+      const box = el('div', 'ask'), acts = el('div', 'acts');
+      const answer = yes => () => { S.ask = null; closeDrop(); send({ cmd: 'download', id, yes }); };
+      acts.append(press('act main', 'İndir', answer(true)), press('act', 'Vazgeç', answer(false)));
+      box.append(el('span', 'note', 'İndirilsin Mi?'), el('b', '', name), el('div', 'note', host), acts);
+      d.append(box);
+    });
+  }
+  window.downloading = text => { $('dling').textContent = text; };
   function offerRestore() {
+    if (!$('splash') && S.ask) return offerDownload();
     if (kind !== null || $('splash') || !S.restore) return;
     const width = Math.min(440, innerWidth - 16);
     openDrop('restore', 'pop under', { left: (innerWidth - width) / 2, width }, d => {
@@ -568,7 +591,7 @@
   document.addEventListener('mousedown', e => { if (!e.target.closest('#drop, button, input, select')) closeDrop(); }, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') closeDrop(); });
   let lastWidth = innerWidth;
-  addEventListener('resize', () => { if (innerWidth !== lastWidth) { if (kind === 'restore') kind = null, offerRestore(); else closeDrop(); } else report(); lastWidth = innerWidth; });
+  addEventListener('resize', () => { if (innerWidth !== lastWidth) { if (kind === 'restore' || kind === 'ask') kind = null, offerRestore(); else closeDrop(); } else report(); lastWidth = innerWidth; });
 
   // Our title strip stands in for the Windows one: drag to move, double click to enlarge, top edge to resize.
   $('strip').addEventListener('mousedown', e => {

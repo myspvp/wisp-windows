@@ -67,6 +67,7 @@ enum Msg {
     #[cfg(windows)]
     Fullscreen(u32, bool), // a video asked for the whole screen, or left it
     Weights(Vec<platform::Renderer>, u64),
+    #[cfg(not(windows))]
     Downloaded(String, String),
     Script(String), // for the toolbar page, from a callback that cannot reach it
     Page(String),   // posted by a web page; acted on only with the new tab page's key
@@ -80,6 +81,10 @@ enum Msg {
     Command(&'static str), // a Ctrl shortcut
     #[cfg(windows)]
     Keys(u32, String, String), // the password script of a tab: the page's address, what it asked
+    #[cfg(windows)]
+    Download(Pending), // a download is held until the person answers
+    #[cfg(windows)]
+    Progress(u32, Option<(i64, i64)>), // bytes of a download so far and in total; None when it is over
     #[cfg(windows)]
     Verified(vault::Check, String, String, String), // the PIN question was answered: for what, site, user name
 }
@@ -374,9 +379,9 @@ fn free_name(folder: &Path, name: &str) -> PathBuf {
 
 /// `url` is loaded, unless the view is for a window `opener` asked for: the engine loads that one itself.
 fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: Option<&platform::Opener>) -> WebView {
-    let (title, done) = (e.proxy.clone(), e.proxy.clone());
-    let (ask, hwnd) = (e.ask_download.clone(), platform::handle(&e.window));
-    let folder = e.download_dir.clone();
+    let title = e.proxy.clone();
+    #[cfg(not(windows))]
+    let (done, ask, hwnd, folder) = (e.proxy.clone(), e.ask_download.clone(), platform::handle(&e.window), e.download_dir.clone());
     let (message, load) = (e.proxy.clone(), e.proxy.clone());
     let bounds = content_bounds(&e.window);
     let mut ctx = e.ctx.borrow_mut();
@@ -390,8 +395,11 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
         .with_document_title_changed_handler(move |t| {
             let _ = title.send_event(Msg::Title(id, t));
         })
-        // Recorded here, not on completion: a small file can finish while the question is still open.
-        .with_download_started_handler(move |url, path| {
+;
+    // Recorded here, not on completion: a small file can finish while the question is still open. Windows asks in
+    // Wisp's own box instead (below).
+    #[cfg(not(windows))]
+    let builder = builder.with_download_started_handler(move |url, path| {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let short: String = url.chars().take(200).collect();
             let allow = !ask.get() || platform::confirm(hwnd, &format!("\"{name}\" indirilsin mi?\n\n{short}"));
@@ -468,6 +476,16 @@ fn make_view(e: &Engine, id: u32, url: &str, private: bool, zoom: u64, opener: O
         platform::on_fullscreen(&view, move |on| {
             let _ = full.send_event(Msg::Fullscreen(id, on));
         });
+        let (asked, moved) = (e.proxy.clone(), e.proxy.clone());
+        platform::on_download(
+            &view,
+            move |number, url, path| {
+                let _ = asked.send_event(Msg::Download(Pending { number, url, path, private }));
+            },
+            move |number, bytes| {
+                let _ = moved.send_event(Msg::Progress(number, bytes));
+            },
+        );
         let key = e.proxy.clone();
         platform::shortcuts(&view, move |command| {
             let _ = key.send_event(Msg::Command(command));
@@ -541,6 +559,11 @@ fn apply_volume(t: &Tab) {
 }
 
 struct App {
+    asks: Vec<Pending>, // downloads waiting for a yes or no
+    #[cfg_attr(not(windows), allow(dead_code))]
+    coming: std::collections::BTreeMap<u32, (i64, i64)>, // accepted ones still coming in
+    #[cfg_attr(not(windows), allow(dead_code))]
+    shown_progress: String,
     engine: Engine,
     store: Store,
     tabs: Vec<Tab>,
@@ -847,6 +870,7 @@ impl App {
         json!({
             "tabs": list, "groups": groups, "active": self.active, "url": shown, "private": self.private, "personal": personal_title(), "panel": self.panel.is_some(), "restore": if self.private { 0 } else { self.last.len() },
             "volume": self.current().map_or(100, |t| t.volume),
+            "ask": self.asks.first().map(|a| json!({ "id": a.number, "name": a.name(), "host": adblock::host_of(&a.url) })),
             "saveable": !self.private && !blank,
             "bm": self.store.bookmarks.iter().find(|b| b.url == real).map(|b| json!({ "name": b.name, "folder": b.folder })),
             "bookmarks": self.store.bookmarks_json(),
@@ -982,6 +1006,34 @@ impl App {
         }
     }
 
+    /// The person's answer for a held download.
+    #[cfg(windows)]
+    fn answer_download(&mut self, ui: &WebView, number: u32, yes: bool) {
+        let Some(at) = self.asks.iter().position(|a| a.number == number) else { return };
+        let ask = self.asks.remove(at);
+        let folder = self.engine.download_dir.borrow().clone();
+        // A folder that is gone (unplugged disk) falls back to the engine's own.
+        let path = if folder.is_dir() { free_name(&folder, &ask.name()) } else { ask.path.clone() };
+        platform::answer_download(number, yes.then_some(path.as_path()));
+        if yes {
+            if !ask.private {
+                self.store.add_download(&path.to_string_lossy(), &ask.url);
+            }
+            self.coming.insert(number, (0, 0));
+            self.show_progress(ui);
+        }
+    }
+
+    /// "İndiriliyor %45" in the title strip while accepted downloads come in.
+    #[cfg(windows)]
+    fn show_progress(&mut self, ui: &WebView) {
+        let text = progress_text(&self.coming.values().copied().collect::<Vec<_>>());
+        if text != self.shown_progress {
+            let _ = ui.evaluate_script(&format!("downloading({})", json!(text)));
+            self.shown_progress = text;
+        }
+    }
+
     /// What a Ctrl shortcut does (desktop::shortcut names them).
     #[cfg(windows)]
     fn command(&mut self, ui: &WebView, name: &str) {
@@ -1091,6 +1143,8 @@ impl App {
                     self.open_tab(first);
                 }
             }
+            #[cfg(windows)]
+            "download" => self.answer_download(ui, v["id"].as_u64().unwrap_or(0) as u32, v["yes"] == true),
             "restore" if !self.private => {
                 if v["yes"] == true {
                     self.restore_tabs();
@@ -1536,6 +1590,37 @@ fn local_data() -> PathBuf {
     found.unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// A download held until the person answers.
+struct Pending {
+    number: u32,
+    url: String,
+    path: PathBuf, // the engine's own choice
+    #[cfg_attr(not(windows), allow(dead_code))]
+    private: bool,
+}
+
+impl Pending {
+    fn name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    }
+}
+
+/// All downloads as one: the share received, or the size so far when a total is not told.
+#[cfg(any(windows, test))]
+fn progress_text(coming: &[(i64, i64)]) -> String {
+    if coming.is_empty() {
+        return String::new();
+    }
+    let got: i64 = coming.iter().map(|c| c.0).sum();
+    let how = if coming.iter().all(|c| c.1 > 0) {
+        format!("%{}", got.saturating_mul(100) / coming.iter().map(|c| c.1).sum::<i64>())
+    } else {
+        format!("{} MB", got / 1_048_576)
+    };
+    let many = if coming.len() > 1 { format!(" ({} dosya)", coming.len()) } else { String::new() };
+    format!("İndiriliyor {how}{many}")
+}
+
 fn main() {
     // The same for the libraries loaded while running (build.rs covers those loaded at start).
     #[cfg(windows)]
@@ -1638,7 +1723,7 @@ fn main() {
 
     let engine = Engine { window: Rc::new(window), proxy, ctx: Rc::new(RefCell::new(ctx)), guard: Guard::default(), ask_download: Default::default(), download_dir: Default::default(), safe_browsing: Default::default() };
     // The opening screen is the toolbar page shown over the whole window until the first page is there.
-    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), last: Vec::new(), unlocked: None, active: 0, private: false, other: 0, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, panel: None, opening: true, closed: Vec::new(), start, own_focus: Instant::now(), ext_dir: dir.join("extensions"), #[cfg(windows)] owner };
+    let mut app = App { engine, store, tabs: Vec::new(), groups: Vec::new(), last: Vec::new(), unlocked: None, asks: Vec::new(), coming: Default::default(), shown_progress: String::new(), active: 0, private: false, other: 0, drop: Some([0.0, 0.0, size.width, size.height]), whiten_at: None, panel: None, opening: true, closed: Vec::new(), start, own_focus: Instant::now(), ext_dir: dir.join("extensions"), #[cfg(windows)] owner };
     app.apply_settings();
     app.restore_groups();
     app.restore_pinned();
@@ -1801,12 +1886,32 @@ fn main() {
             #[cfg(windows)]
             Event::UserEvent(Msg::Keys(id, address, body)) => app.keys(id, &address, &body),
             #[cfg(windows)]
+            Event::UserEvent(Msg::Download(pending)) => {
+                let number = pending.number;
+                app.asks.push(pending);
+                if !app.engine.ask_download.get() {
+                    app.answer_download(&ui, number, true);
+                }
+                changed = true;
+            }
+            #[cfg(windows)]
+            Event::UserEvent(Msg::Progress(number, bytes)) => {
+                if app.coming.contains_key(&number) {
+                    match bytes {
+                        Some(bytes) => app.coming.insert(number, bytes),
+                        None => app.coming.remove(&number),
+                    };
+                    app.show_progress(&ui);
+                }
+            }
+            #[cfg(windows)]
             Event::UserEvent(Msg::Verified(check, what, site, user)) => app.verified(&ui, check, &what, &site, &user),
             Event::UserEvent(Msg::PageFocused) => {
                 if app.drop.is_some() && Instant::now() >= app.own_focus {
                     let _ = ui.evaluate_script("closeDrop()");
                 }
             }
+            #[cfg(not(windows))]
             Event::UserEvent(Msg::Downloaded(path, url)) => app.store.add_download(&path, &url),
             Event::UserEvent(Msg::Script(js)) => {
                 let _ = ui.evaluate_script(&js);
@@ -1895,6 +2000,15 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{normalize, search_query};
+
+    #[test]
+    fn download_progress_text() {
+        use super::progress_text;
+        assert_eq!(progress_text(&[]), "");
+        assert_eq!(progress_text(&[(45, 100)]), "İndiriliyor %45");
+        assert_eq!(progress_text(&[(50, 100), (0, 100)]), "İndiriliyor %25 (2 dosya)");
+        assert_eq!(progress_text(&[(3 * 1_048_576, 0)]), "İndiriliyor 3 MB");
+    }
 
     #[test]
     fn downloads_do_not_overwrite() {
