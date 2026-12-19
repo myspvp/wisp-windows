@@ -2,6 +2,8 @@
 
 mod adblock;
 #[cfg(windows)]
+mod control;
+#[cfg(windows)]
 mod desktop;
 mod ext;
 mod import;
@@ -1644,6 +1646,8 @@ fn main() {
     }
     // On Windows still the old name, so saved records stay.
     let dir = local_data().join(if cfg!(windows) { "WeakBrowser" } else { "Wisp" });
+    #[cfg(windows)]
+    control::run(&dir); // started by a test tool: nothing below happens
     // A link for a copy already open goes to it, and this one is done.
     #[cfg(windows)]
     let (owner, start) = {
